@@ -14,9 +14,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, Borders, Cell, Gauge, Paragraph, Row, Sparkline, Table, Wrap,
-};
+use ratatui::widgets::{Block, Borders, Cell, Gauge, Paragraph, Row, Sparkline, Table, Wrap};
 use ratatui::{Frame, Terminal};
 use tokio::time::sleep;
 
@@ -227,10 +225,7 @@ fn draw_ui(f: &mut Frame, snap: &Snapshot, spark: &[u64], paused: bool, log_scro
 
     draw_flight_log(f, root[2], snap, log_scroll);
 
-    let rec_hint = snap
-        .engine
-        .as_ref()
-        .is_some_and(|e| e.recording.active);
+    let rec_hint = snap.engine.as_ref().is_some_and(|e| e.recording.active);
     let footer = Paragraph::new(Line::from(vec![
         Span::styled(" [q/Esc] Quit  ", Style::default().fg(C_HUD)),
         Span::styled("[p/Space] Pause  ", Style::default().fg(C_MUTED)),
@@ -307,7 +302,12 @@ fn draw_header(f: &mut Frame, area: Rect, snap: &Snapshot, paused: bool) {
             Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
         ),
         Span::styled("│ ", Style::default().fg(C_DIM)),
-        Span::styled(model, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            model,
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled("  ◆ ", Style::default().fg(phase_col)),
         Span::styled(
             phase_txt,
@@ -335,7 +335,10 @@ fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
         g.and_then(|x| x.name.as_deref()).unwrap_or("")
     );
     let block = Block::default()
-        .title(Span::styled(title, Style::default().fg(C_HUD).add_modifier(Modifier::BOLD)))
+        .title(Span::styled(
+            title,
+            Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
+        ))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(C_DIM));
     let inner = block.inner(area);
@@ -371,7 +374,10 @@ fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
         .label(format!("Compute {util:>3.0}%"));
     f.render_widget(g_util, rows[0]);
 
-    let (v_used, v_tot) = (gpu.mem_used.unwrap_or(0.0), gpu.mem_total.unwrap_or(1.0).max(1.0));
+    let (v_used, v_tot) = (
+        gpu.mem_used.unwrap_or(0.0),
+        gpu.mem_total.unwrap_or(1.0).max(1.0),
+    );
     let v_ratio = (v_used / v_tot).clamp(0.0, 1.0);
     let v_col = if v_ratio >= 0.95 { C_RED } else { C_HUD };
     let g_vram = Gauge::default()
@@ -380,7 +386,10 @@ fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
         .label(format!("VRAM {v_used:.0}/{v_tot:.0} MiB"));
     f.render_widget(g_vram, rows[1]);
 
-    let temp_str = gpu.temp.map(|t| format!("{t:.0}°C")).unwrap_or_else(|| "—".into());
+    let temp_str = gpu
+        .temp
+        .map(|t| format!("{t:.0}°C"))
+        .unwrap_or_else(|| "—".into());
     let pwr_str = match (gpu.power, gpu.power_limit) {
         (Some(p), Some(lim)) => format!("{p:.1} / {lim:.0} W"),
         (Some(p), None) => format!("{p:.1} W"),
@@ -399,7 +408,11 @@ fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
             Span::styled("Temp    : ", Style::default().fg(C_MUTED)),
             Span::styled(
                 temp_str,
-                Style::default().fg(if gpu.temp.unwrap_or(0.0) >= 80.0 { C_AMBER } else { C_HUD }),
+                Style::default().fg(if gpu.temp.unwrap_or(0.0) >= 80.0 {
+                    C_AMBER
+                } else {
+                    C_HUD
+                }),
             ),
         ]),
         Line::from(vec![
@@ -409,7 +422,9 @@ fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
         Line::from(vec![
             Span::styled("MemCtrl : ", Style::default().fg(C_MUTED)),
             Span::styled(
-                gpu.mem_util.map(|v| format!("{v:.0}%")).unwrap_or_else(|| "—".into()),
+                gpu.mem_util
+                    .map(|v| format!("{v:.0}%"))
+                    .unwrap_or_else(|| "—".into()),
                 Style::default().fg(C_HUD),
             ),
         ]),
@@ -467,10 +482,7 @@ fn draw_hud_center(f: &mut Frame, area: Rect, snap: &Snapshot, spark: &[u64]) {
                 format!("{tps:>6.1} tok/s"),
                 Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                format!("   PEAK {peak:.1}"),
-                Style::default().fg(C_CYAN),
-            ),
+            Span::styled(format!("   PEAK {peak:.1}"), Style::default().fg(C_CYAN)),
         ]),
         Line::from(vec![
             Span::styled(" ENERGY ", Style::default().fg(C_MUTED)),
@@ -566,7 +578,10 @@ fn draw_sys_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
             .unwrap_or_default()
     );
     let block = Block::default()
-        .title(Span::styled(title, Style::default().fg(C_HUD).add_modifier(Modifier::BOLD)))
+        .title(Span::styled(
+            title,
+            Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
+        ))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(C_DIM));
     let inner = block.inner(area);
@@ -574,8 +589,7 @@ fn draw_sys_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
 
     let Some(s) = sys else {
         f.render_widget(
-            Paragraph::new("Initializing system telemetry...")
-                .style(Style::default().fg(C_MUTED)),
+            Paragraph::new("Initializing system telemetry...").style(Style::default().fg(C_MUTED)),
             inner,
         );
         return;
@@ -594,10 +608,7 @@ fn draw_sys_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
     let g_cpu = Gauge::default()
         .gauge_style(Style::default().fg(C_AMBER).bg(Color::Rgb(8, 24, 20)))
         .ratio(cpu_ratio)
-        .label(format!(
-            "CPU {:>4.1}% ({}T)",
-            s.cpu.total, s.cpu.logical
-        ));
+        .label(format!("CPU {:>4.1}% ({}T)", s.cpu.total, s.cpu.logical));
     f.render_widget(g_cpu, rows[0]);
 
     let ram_used = s.mem.total.saturating_sub(s.mem.avail) as f64;
@@ -611,7 +622,11 @@ fn draw_sys_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
                 .bg(Color::Rgb(8, 24, 20)),
         )
         .ratio(ram_ratio)
-        .label(format!("RAM {:.1}/{:.1} GiB", ram_used / gib, ram_tot / gib));
+        .label(format!(
+            "RAM {:.1}/{:.1} GiB",
+            ram_used / gib,
+            ram_tot / gib
+        ));
     f.render_widget(g_ram, rows[1]);
 
     let rproc = s.procs.iter().find(|p| p.role == "runner");
@@ -697,11 +712,26 @@ fn draw_flight_log(f: &mut Frame, area: Rect, snap: &Snapshot, scroll: usize) {
                     .style(Style::default().fg(C_CYAN)),
                 Cell::from(s.prompt_tokens.to_string()),
                 Cell::from(s.decoded.to_string()),
-                Cell::from(s.ttft.map(|v| format!("{v:.2}s")).unwrap_or_else(|| "—".into())),
-                Cell::from(s.pp_rate.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into())),
-                Cell::from(s.tg_rate.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into()))
-                    .style(Style::default().fg(C_HUD).add_modifier(Modifier::BOLD)),
-                Cell::from(format!("{:.1}s", s.runner_ms.map(|m| m / 1000.0).unwrap_or(s.total))),
+                Cell::from(
+                    s.ttft
+                        .map(|v| format!("{v:.2}s"))
+                        .unwrap_or_else(|| "—".into()),
+                ),
+                Cell::from(
+                    s.pp_rate
+                        .map(|v| format!("{v:.1}"))
+                        .unwrap_or_else(|| "—".into()),
+                ),
+                Cell::from(
+                    s.tg_rate
+                        .map(|v| format!("{v:.1}"))
+                        .unwrap_or_else(|| "—".into()),
+                )
+                .style(Style::default().fg(C_HUD).add_modifier(Modifier::BOLD)),
+                Cell::from(format!(
+                    "{:.1}s",
+                    s.runner_ms.map(|m| m / 1000.0).unwrap_or(s.total)
+                )),
                 Cell::from(format!("{:.0}J", s.energy_j)),
                 Cell::from(eff),
                 Cell::from(st_txt).style(Style::default().fg(st_col)),

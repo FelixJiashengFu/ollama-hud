@@ -437,17 +437,16 @@ impl AppState {
                     continue;
                 };
                 seen.push(p.pid);
-                if !st.runners.contains_key(&p.pid) {
+                if let std::collections::hash_map::Entry::Vacant(e) = st.runners.entry(p.pid) {
                     let track = RunnerTrack::new(p.pid, port, p.cmd.clone().unwrap_or_default());
-                    st.runners.insert(p.pid, track);
+                    e.insert(track);
                     to_spawn.push((p.pid, port));
                 }
             }
             // Also keep synthetic log-discovered runner (pid 0) if no OS runner exists for that port
             let log_port = st.log_parser.current_port;
-            let has_os_runner_for_log_port = log_port.is_some_and(|lp| {
-                st.runners.values().any(|r| r.pid != 0 && r.port == lp)
-            });
+            let has_os_runner_for_log_port =
+                log_port.is_some_and(|lp| st.runners.values().any(|r| r.pid != 0 && r.port == lp));
             if !st.models.is_empty()
                 && !has_os_runner_for_log_port
                 && let Some(lp) = log_port
@@ -539,7 +538,10 @@ mod tests {
             Some(r"C:\Users\me\blob")
         );
         assert_eq!(flags.get("--port").and_then(|v| v.as_str()), Some("49462"));
-        assert_eq!(flags.get("--flash-attn").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            flags.get("--flash-attn").and_then(|v| v.as_bool()),
+            Some(true)
+        );
         assert_eq!(
             flags.get("--ctx-size").and_then(|v| v.as_str()),
             Some("8192")

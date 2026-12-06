@@ -97,10 +97,7 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
             default_max: 256,
         }]
     } else {
-        args.presets
-            .split(',')
-            .filter_map(build_preset)
-            .collect()
+        args.presets.split(',').filter_map(build_preset).collect()
     };
     anyhow::ensure!(
         !presets.is_empty(),
@@ -121,7 +118,10 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
         let max_tok = args.max_tokens.unwrap_or(preset.default_max);
         for iter in 1..=args.repeat.max(1) {
             if args.cold {
-                print!("  [{}/{} #{}] unloading for cold start...", preset.name, model, iter);
+                print!(
+                    "  [{}/{} #{}] unloading for cold start...",
+                    preset.name, model, iter
+                );
                 let _ = std::io::stdout().flush();
                 unload_model(&client, &base, &model).await;
                 println!(" done");
@@ -254,7 +254,10 @@ async fn unload_model(client: &reqwest::Client, base: &str, model: &str) {
             let still_loaded = val
                 .get("models")
                 .and_then(|v| v.as_array())
-                .is_some_and(|arr| arr.iter().any(|m| m.get("name").and_then(|n| n.as_str()) == Some(model)));
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .any(|m| m.get("name").and_then(|n| n.as_str()) == Some(model))
+                });
             if !still_loaded {
                 return;
             }
@@ -298,7 +301,11 @@ async fn run_single_flight(
         .send()
         .await
         .context("failed to reach Ollama /api/generate")?;
-    anyhow::ensure!(resp.status().is_success(), "Ollama returned HTTP {}", resp.status());
+    anyhow::ensure!(
+        resp.status().is_success(),
+        "Ollama returned HTTP {}",
+        resp.status()
+    );
 
     let mut stream = resp.bytes_stream();
     let mut buf = String::new();
@@ -337,7 +344,10 @@ async fn run_single_flight(
 
     let f = final_chunk.context("stream ended without final stats chunk")?;
     let ns = 1_000_000_000.0;
-    let prompt_tokens = f.get("prompt_eval_count").and_then(|v| v.as_u64()).unwrap_or(0);
+    let prompt_tokens = f
+        .get("prompt_eval_count")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
     let decoded = f.get("eval_count").and_then(|v| v.as_u64()).unwrap_or(0);
     let pp_dur = f.get("prompt_eval_duration").and_then(|v| v.as_f64());
     let eval_dur = f.get("eval_duration").and_then(|v| v.as_f64());
@@ -359,8 +369,12 @@ async fn run_single_flight(
         prompt_tokens: Some(prompt_tokens),
         decoded: Some(decoded),
         ttft: t_first.map(|d| d.as_secs_f64()),
-        pp_rate: pp_dur.filter(|&d| d > 0.0).map(|d| prompt_tokens as f64 / (d / ns)),
-        tg_rate: eval_dur.filter(|&d| d > 0.0).map(|d| decoded as f64 / (d / ns)),
+        pp_rate: pp_dur
+            .filter(|&d| d > 0.0)
+            .map(|d| prompt_tokens as f64 / (d / ns)),
+        tg_rate: eval_dur
+            .filter(|&d| d > 0.0)
+            .map(|d| decoded as f64 / (d / ns)),
         tpot_ms: eval_dur
             .filter(|_| decoded > 0)
             .map(|d| (d / 1_000_000.0) / decoded as f64),

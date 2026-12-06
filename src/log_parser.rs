@@ -43,7 +43,8 @@ struct Patterns {
     cancel: Regex,
 }
 
-static RX: LazyLock<Patterns> = LazyLock::new(|| Patterns {
+static RX: LazyLock<Patterns> = LazyLock::new(|| {
+    Patterns {
     start: Regex::new(r#"msg="starting llama-server".*--port[=\s]+(\d+)"#).unwrap(),
     time: Regex::new(r"^time=(\S+)").unwrap(),
     sysmem: Regex::new(r#"msg="system memory" total="([^"]+)" free="([^"]+)" free_swap="([^"]+)""#)
@@ -80,6 +81,7 @@ static RX: LazyLock<Patterns> = LazyLock::new(|| Patterns {
     release: Regex::new(r"task (\d+) \| stop processing: n_tokens = (\d+), truncated = (\d)")
         .unwrap(),
     cancel: Regex::new(r"cancel task, id_task = (\d+)").unwrap(),
+}
 });
 
 const MAX_TASKS: usize = 500;

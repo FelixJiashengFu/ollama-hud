@@ -51,15 +51,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/record/export", get(record_export))
         .route("/metrics", get(get_metrics))
         .route("/ollama/{*path}", any(proxy_ollama))
-        .layer(middleware::from_fn_with_state(state.clone(), lan_auth_guard))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            lan_auth_guard,
+        ))
         .with_state(state)
 }
 
-async fn lan_auth_guard(
-    State(state): State<Arc<AppState>>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn lan_auth_guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     let remote_ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -94,7 +93,10 @@ async fn lan_auth_guard(
 
 async fn serve_index(State(state): State<Arc<AppState>>) -> Response {
     (
-        [(CONTENT_TYPE, "text/html; charset=utf-8"), (CACHE_CONTROL, "no-store")],
+        [
+            (CONTENT_TYPE, "text/html; charset=utf-8"),
+            (CACHE_CONTROL, "no-store"),
+        ],
         state.ui_html.clone(),
     )
         .into_response()
@@ -153,10 +155,7 @@ async fn get_health(State(state): State<Arc<AppState>>) -> Json<Value> {
     }))
 }
 
-async fn get_lan(
-    State(state): State<Arc<AppState>>,
-    ext: axum::http::Extensions,
-) -> Json<Value> {
+async fn get_lan(State(state): State<Arc<AppState>>, ext: axum::http::Extensions) -> Json<Value> {
     let local = ext
         .get::<ConnectInfo<SocketAddr>>()
         .is_none_or(|ci| is_loopback(ci.0.ip()));
@@ -283,7 +282,9 @@ async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Respo
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or("/");
-    let tail = path_and_query.strip_prefix("/ollama").unwrap_or(path_and_query);
+    let tail = path_and_query
+        .strip_prefix("/ollama")
+        .unwrap_or(path_and_query);
     let target = format!("{}{}", state.ollama_url, tail);
 
     let method = req.method().clone();
@@ -302,7 +303,10 @@ async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Respo
         .http
         .request(method.clone(), &target)
         .header("content-type", "application/json");
-    if method != axum::http::Method::GET && method != axum::http::Method::HEAD && !body_bytes.is_empty() {
+    if method != axum::http::Method::GET
+        && method != axum::http::Method::HEAD
+        && !body_bytes.is_empty()
+    {
         upstream = upstream.body(body_bytes);
     }
 
@@ -343,7 +347,10 @@ pub async fn bind_free_port(lan: bool, base_port: u16) -> Result<(TcpListener, u
             Err(e) => return Err(e.into()),
         }
     }
-    anyhow::bail!("no free port found in range {base_port}..{}", base_port + 20)
+    anyhow::bail!(
+        "no free port found in range {base_port}..{}",
+        base_port + 20
+    )
 }
 
 pub async fn serve(
@@ -387,11 +394,18 @@ mod tests {
         // /api/health
         let resp = app
             .clone()
-            .oneshot(Request::builder().uri("/api/health").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 64).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap();
         let val: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(val["engine"], "rust");
         assert_eq!(val["ok"], true);
@@ -399,11 +413,18 @@ mod tests {
         // /metrics
         let resp = app
             .clone()
-            .oneshot(Request::builder().uri("/metrics").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let mbytes = axum::body::to_bytes(resp.into_body(), 1024 * 64).await.unwrap();
+        let mbytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap();
         let mtext = String::from_utf8(mbytes.to_vec()).unwrap();
         assert!(mtext.contains("ollama_hud_up"));
 
@@ -435,10 +456,17 @@ mod tests {
 
         let resp = app
             .clone()
-            .oneshot(Request::builder().uri("/api/stats").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/stats")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        let sbytes = axum::body::to_bytes(resp.into_body(), 1024 * 64).await.unwrap();
+        let sbytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap();
         let stats: Value = serde_json::from_slice(&sbytes).unwrap();
         assert_eq!(stats[0]["model"], "qwen3:8b");
         assert_eq!(stats[0]["totalDecodedTokens"], 120);
@@ -457,7 +485,12 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let resp = app
-            .oneshot(Request::builder().uri("/api/record/export").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/record/export")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);

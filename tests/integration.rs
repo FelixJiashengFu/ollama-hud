@@ -36,20 +36,29 @@ async fn replay_server_end_to_end_and_lan_auth_flow() {
     let app = build_router(state);
 
     // 1. Localhost bypasses LAN key and gets offline SVG QR from /api/lan
-    let mut lan_req = Request::builder().uri("/api/lan").body(Body::empty()).unwrap();
-    lan_req
-        .extensions_mut()
-        .insert(ConnectInfo(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 55555)));
+    let mut lan_req = Request::builder()
+        .uri("/api/lan")
+        .body(Body::empty())
+        .unwrap();
+    lan_req.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        55555,
+    )));
     let resp = app.clone().oneshot(lan_req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let lan_json: Value = serde_json::from_slice(
-        &axum::body::to_bytes(resp.into_body(), 1024 * 128).await.unwrap(),
+        &axum::body::to_bytes(resp.into_body(), 1024 * 128)
+            .await
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(lan_json["lan"], true);
 
     // 2. Remote client without key -> 403 Forbidden
-    let remote_addr = ConnectInfo(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)), 44444));
+    let remote_addr = ConnectInfo(SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
+        44444,
+    ));
     let mut denied_req = Request::builder().uri("/").body(Body::empty()).unwrap();
     denied_req.extensions_mut().insert(remote_addr);
     let resp = app.clone().oneshot(denied_req).await.unwrap();
@@ -78,7 +87,9 @@ async fn replay_server_end_to_end_and_lan_auth_flow() {
     let resp = app.clone().oneshot(snap_req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let snap: Value = serde_json::from_slice(
-        &axum::body::to_bytes(resp.into_body(), 1024 * 512).await.unwrap(),
+        &axum::body::to_bytes(resp.into_body(), 1024 * 512)
+            .await
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(snap["engine"]["kind"], "rust");

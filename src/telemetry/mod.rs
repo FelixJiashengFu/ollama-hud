@@ -102,8 +102,7 @@ pub fn spawn_replay_driver(
                 }
 
                 let mut i = last_idx.unwrap_or(0);
-                while i + 1 < recording.frames.len()
-                    && (recording.frames[i + 1].t - rec0) <= within
+                while i + 1 < recording.frames.len() && (recording.frames[i + 1].t - rec0) <= within
                 {
                     i += 1;
                 }

@@ -29,7 +29,7 @@ impl FlightStore {
                 }
             }
         }
-        flights.sort_by(|a, b| b.start.cmp(&a.start));
+        flights.sort_by_key(|a| std::cmp::Reverse(a.start));
         flights.truncate(MAX_FLIGHTS);
         Self { path, flights }
     }
@@ -57,7 +57,7 @@ impl FlightStore {
             let _ = append_jsonl(&self.path, &rec);
         }
         self.flights.insert(0, rec);
-        self.flights.sort_by(|a, b| b.start.cmp(&a.start));
+        self.flights.sort_by_key(|a| std::cmp::Reverse(a.start));
         self.flights.truncate(MAX_FLIGHTS);
     }
 

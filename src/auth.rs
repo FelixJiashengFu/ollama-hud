@@ -149,9 +149,7 @@ mod tests {
         );
         assert!(is_loopback(IpAddr::V4(Ipv4Addr::LOCALHOST)));
         assert!(is_loopback(IpAddr::V6(Ipv6Addr::LOCALHOST)));
-        assert!(is_loopback(IpAddr::V6(
-            "::ffff:127.0.0.1".parse().unwrap()
-        )));
+        assert!(is_loopback(IpAddr::V6("::ffff:127.0.0.1".parse().unwrap())));
         assert!(!is_loopback(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))));
     }
 

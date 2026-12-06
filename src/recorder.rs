@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 
 use crate::models::{FlightRecord, HistoryPoint, RecorderStatus, Snapshot};
 
-static WIN_USER_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\]+").unwrap());
+static WIN_USER_RX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\]+").unwrap());
 static MAC_USER_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(/Users/)[^/\s]+").unwrap());
 static LINUX_USER_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(/home/)[^/\s]+").unwrap());
 
@@ -107,7 +108,11 @@ impl FlightRecorder {
     }
 
     /// Exports a demo.json-compatible deduplicated & sanitized recording bundle.
-    pub fn export_bundle(&self, history: &[HistoryPoint], flights: &[FlightRecord]) -> RecordingFile {
+    pub fn export_bundle(
+        &self,
+        history: &[HistoryPoint],
+        flights: &[FlightRecord],
+    ) -> RecordingFile {
         let mut statics: HashMap<String, Value> = HashMap::new();
         let mut lookup: HashMap<String, String> = HashMap::new();
         let mut next_id = 0usize;
@@ -218,8 +223,8 @@ impl LoadedRecording {
         let mut frames = Vec::with_capacity(rec.frames.len());
         for mut fv in rec.frames {
             resolve_refs(&mut fv, &rec.statics);
-            let snap: Snapshot = serde_json::from_value(fv)
-                .context("failed to decode frame into Snapshot")?;
+            let snap: Snapshot =
+                serde_json::from_value(fv).context("failed to decode frame into Snapshot")?;
             frames.push(snap);
         }
         anyhow::ensure!(!frames.is_empty(), "recording contains zero frames");
@@ -365,7 +370,10 @@ pub fn summarize_recording(path: &Path) -> Result<Value> {
     summary.insert("historyPoints".into(), json!(loaded.history.len()));
     summary.insert("flights".into(), json!(loaded.flights.len()));
     summary.insert("durationSec".into(), json!((dur_s * 10.0).round() / 10.0));
-    summary.insert("peakDecodeTps".into(), json!((peak_tps * 100.0).round() / 100.0));
+    summary.insert(
+        "peakDecodeTps".into(),
+        json!((peak_tps * 100.0).round() / 100.0),
+    );
     summary.insert("models".into(), json!(models));
     summary.insert("gpus".into(), json!(gpus));
     summary.insert("cpu".into(), json!(cpu));

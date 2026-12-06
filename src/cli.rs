@@ -189,14 +189,14 @@ pub fn default_log_path() -> PathBuf {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             return PathBuf::from(local).join("Ollama").join("server.log");
         }
-        return PathBuf::from(r"C:\Users\Default\AppData\Local\Ollama\server.log");
+        PathBuf::from(r"C:\Users\Default\AppData\Local\Ollama\server.log")
     }
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = dirs::home_dir() {
             return home.join(".ollama").join("logs").join("server.log");
         }
-        return PathBuf::from("/tmp/ollama-server.log");
+        PathBuf::from("/tmp/ollama-server.log")
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {

@@ -284,7 +284,12 @@ async fn run_apple_silicon_loop(state: Arc<AppState>) -> bool {
         .output()
         .await
         .ok()
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
         .unwrap_or(0);
 
     let first = Command::new("ioreg")
@@ -350,11 +355,7 @@ async fn run_linux_amd_sysfs_loop(state: Arc<AppState>) -> bool {
         let now = Utc::now().timestamp_millis();
         for (slot, (_card_idx, dev)) in cards.iter().enumerate() {
             let read_num = |p: PathBuf| -> Option<f64> {
-                std::fs::read_to_string(p)
-                    .ok()?
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
+                std::fs::read_to_string(p).ok()?.trim().parse::<f64>().ok()
             };
             let util = read_num(dev.join("gpu_busy_percent"));
             let mem_used = read_num(dev.join("mem_info_vram_used")).map(|b| b / (1024.0 * 1024.0));

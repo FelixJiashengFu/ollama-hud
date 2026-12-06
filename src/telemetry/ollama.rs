@@ -53,17 +53,14 @@ pub fn slim_show(s: &Value) -> Value {
             info.insert(k.clone(), v.clone());
         }
     }
-    let blob = s
-        .get("modelfile")
-        .and_then(|v| v.as_str())
-        .and_then(|mf| {
-            mf.lines().find_map(|line| {
-                let t = line.trim();
-                t.strip_prefix("FROM ")
-                    .or_else(|| t.strip_prefix("from "))
-                    .map(|rest| rest.trim().to_string())
-            })
-        });
+    let blob = s.get("modelfile").and_then(|v| v.as_str()).and_then(|mf| {
+        mf.lines().find_map(|line| {
+            let t = line.trim();
+            t.strip_prefix("FROM ")
+                .or_else(|| t.strip_prefix("from "))
+                .map(|rest| rest.trim().to_string())
+        })
+    });
     let license = s
         .get("license")
         .and_then(|v| v.as_str())
@@ -107,14 +104,15 @@ pub async fn poll_ollama(state: Arc<AppState>) {
                 let was_ok = state.inner.read().expect("state lock").link.ok;
                 if !was_ok {
                     let ver_url = format!("{}/api/version", state.ollama_url);
-                    let version = fetch_json(&state.http, &ver_url, 1500)
-                        .await
-                        .ok()
-                        .and_then(|v| {
-                            v.get("version")
-                                .and_then(|s| s.as_str())
-                                .map(ToString::to_string)
-                        });
+                    let version =
+                        fetch_json(&state.http, &ver_url, 1500)
+                            .await
+                            .ok()
+                            .and_then(|v| {
+                                v.get("version")
+                                    .and_then(|s| s.as_str())
+                                    .map(ToString::to_string)
+                            });
                     {
                         let mut inner = state.inner.write().expect("state lock");
                         inner.link = LinkStatus {
@@ -153,8 +151,13 @@ pub async fn poll_ollama(state: Arc<AppState>) {
                             Some(s) => s,
                             None => {
                                 let show_url = format!("{}/api/show", state.ollama_url);
-                                match post_json(&state.http, &show_url, &json!({ "model": name }), 5000)
-                                    .await
+                                match post_json(
+                                    &state.http,
+                                    &show_url,
+                                    &json!({ "model": name }),
+                                    5000,
+                                )
+                                .await
                                 {
                                     Ok(raw) => {
                                         let slim = slim_show(&raw);
@@ -411,9 +414,10 @@ fn update_slot(
     }
 
     let mut finished = None;
-    let should_end = r.sortie.as_ref().is_some_and(|so| {
-        !processing || (task_id.is_some() && task_id != so.task_id)
-    });
+    let should_end = r
+        .sortie
+        .as_ref()
+        .is_some_and(|so| !processing || (task_id.is_some() && task_id != so.task_id));
     if should_end {
         finished = end_sortie(r, now, gpu_j, cpu_j);
     }

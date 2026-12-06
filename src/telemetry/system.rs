@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use regex::Regex;
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+use sysinfo::{
+    CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
+};
 use tokio::time::sleep;
 
 use crate::models::{CpuTelemetry, MemTelemetry, ProcessTelemetryWire, SystemTelemetry};
@@ -112,14 +114,21 @@ pub async fn run_system_collector(state: Arc<AppState>) {
 
                 let cpus = sys.cpus();
                 let logical = cpus.len().max(1);
-                let cpu_name = cpus.first().map(|c| c.brand().trim().to_string()).filter(|s| !s.is_empty());
+                let cpu_name = cpus
+                    .first()
+                    .map(|c| c.brand().trim().to_string())
+                    .filter(|s| !s.is_empty());
                 let total_cpu = (sys.global_cpu_usage() as f64).clamp(0.0, 100.0);
                 let cores: Vec<f64> = cpus
                     .iter()
                     .map(|c| ((c.cpu_usage() as f64).clamp(0.0, 100.0) * 10.0).round() / 10.0)
                     .collect();
                 let mhz = {
-                    let freqs: Vec<u64> = cpus.iter().map(|c| c.frequency()).filter(|&f| f > 0).collect();
+                    let freqs: Vec<u64> = cpus
+                        .iter()
+                        .map(|c| c.frequency())
+                        .filter(|&f| f > 0)
+                        .collect();
                     if freqs.is_empty() {
                         None
                     } else {
@@ -171,7 +180,10 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                     } else {
                         (None, None)
                     };
-                    prev_io.insert(pid_u32, (disk.total_read_bytes, disk.total_written_bytes, now_inst));
+                    prev_io.insert(
+                        pid_u32,
+                        (disk.total_read_bytes, disk.total_written_bytes, now_inst),
+                    );
 
                     // sysinfo reports CPU% in 0..100*logical; normalize to 0..100% of machine (matching sampler.ps1)
                     let cpu_pct = ((proc_info.cpu_usage() as f64 / logical as f64).max(0.0) * 10.0)
@@ -193,7 +205,9 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                         },
                         cpu: cpu_pct,
                         ws: proc_info.memory(),
-                        priv_bytes: proc_info.virtual_memory().min(proc_info.memory().saturating_mul(4)),
+                        priv_bytes: proc_info
+                            .virtual_memory()
+                            .min(proc_info.memory().saturating_mul(4)),
                         threads: proc_info.tasks().map(|t| t.len()).unwrap_or(1),
                         handles: 0,
                         started,
@@ -233,7 +247,9 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                         load: mem_load,
                         total: total_mem,
                         avail: avail_mem,
-                        commit_total: extra.commit_total.unwrap_or(total_mem.saturating_add(total_swap)),
+                        commit_total: extra
+                            .commit_total
+                            .unwrap_or(total_mem.saturating_add(total_swap)),
                         commit_avail: extra.commit_avail.unwrap_or(
                             avail_mem.saturating_add(total_swap.saturating_sub(used_swap)),
                         ),
@@ -257,11 +273,9 @@ pub async fn run_system_collector(state: Arc<AppState>) {
         let procs_snapshot = sample.procs.clone();
         {
             let mut inner = state.inner.write().expect("state lock");
-            inner.energy.update_cpu_energy(
-                sample.cpu.energy_j,
-                sample.cpu.power,
-                sample.t,
-            );
+            inner
+                .energy
+                .update_cpu_energy(sample.cpu.energy_j, sample.cpu.power, sample.t);
             inner.sys = Some(sample);
             inner.sys_err = None;
         }
@@ -275,12 +289,16 @@ pub async fn run_system_collector(state: Arc<AppState>) {
 }
 
 impl PlatformExtras {
+    #[cfg(windows)]
     fn init() -> Self {
         Self {
-            #[cfg(windows)]
             win_pdh: windows_native::WinCounters::new(),
-            ..Default::default()
         }
+    }
+
+    #[cfg(not(windows))]
+    fn init() -> Self {
+        Self::default()
     }
 
     fn sample(&mut self) -> ExtraSample {
