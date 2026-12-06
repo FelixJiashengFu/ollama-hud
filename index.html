@@ -73,6 +73,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .phone small { color: var(--muted); font-size: 11px; }
 .phone:hover { border-color: var(--line-strong); box-shadow: 0 0 10px rgba(93, 255, 168, 0.25); }
 .phone[hidden] { display: none; }
+.rec-btn.on { color: var(--red); border-color: rgba(255, 77, 77, 0.7); background: rgba(255, 77, 77, 0.12); box-shadow: 0 0 12px rgba(255, 77, 77, 0.4); }
+.rec-btn.on b { color: var(--red); text-shadow: 0 0 8px rgba(255, 77, 77, 0.7); animation: flash 1s steps(2, start) infinite; }
 .modal { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(0, 0, 0, 0.72); padding: 16px; }
 .modal[hidden] { display: none; }
 .modal-card { width: min(440px, 100%); border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px 14px; background: #06120e; box-shadow: 0 0 40px rgba(93, 255, 168, 0.12); }
@@ -80,6 +82,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .modal-card .url { color: var(--hud); font-size: 16px; text-align: center; word-break: break-all; }
 .modal-card .m { color: var(--muted); font-size: 12px; }
 #qr { width: fit-content; margin: 8px auto; padding: 10px; background: #fff; border-radius: 4px; }
+#qr svg { display: block; width: 220px; height: 220px; }
 .gh { display: flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
 .gh svg { width: 24px; height: 24px; fill: var(--text); flex: none; }
 .gh b { display: block; font-size: 14px; }
@@ -258,6 +261,7 @@ td.bad { color: var(--red); } td.warn { color: var(--amber); } td.ok { color: va
     <button class="master warn" id="mw" title="主警告：有红色告警。点击确认（停止闪烁）"><span>主</span><span>警告</span></button>
   </div>
   <div class="box pwr" title="CPU 封装功耗（RAPL）+ 显卡板卡功耗。不含主板、内存、硬盘、风扇和电源损耗。"><small>总功耗 CPU+GPU</small><b id="pwr-total">— W</b><span id="pwr-split">CPU — · GPU —</span></div>
+  <button class="box phone rec-btn" id="rec-btn" title="黑匣子录制：录制实时遥测并导出路径脱敏的回放 JSON（需 Rust 引擎）" hidden><b id="rec-label">录制</b><small id="rec-sub">黑匣子</small></button>
   <button class="box phone" id="phone-btn" title="用手机扫码打开（手机和电脑连同一个 Wi-Fi）" hidden><b>手机</b><small>扫码查看</small></button>
   <div class="box clock"><b id="clk">--:--:--</b><span id="link">链路 …</span></div>
   <a class="box gh" href="https://github.com/FelixJiashengFu/ollama-hud" target="_blank" rel="noopener" title="在 GitHub 上收藏（Star）这个项目">
@@ -275,7 +279,7 @@ td.bad { color: var(--red); } td.warn { color: var(--amber); } td.ok { color: va
 
 <main class="deck">
   <section class="mfd">
-    <div class="mfd-h"><span>引擎 · 显卡</span><i id="gpu-name"></i></div>
+    <div class="mfd-h"><span>引擎 · 显卡</span><i id="gpu-name"></i><span class="osb" id="gpu-sel" hidden></span></div>
     <canvas class="dials" id="gpu-dials"></canvas>
     <div class="rows" id="gpu-rows"></div>
   </section>
@@ -290,7 +294,7 @@ td.bad { color: var(--red); } td.warn { color: var(--amber); } td.ok { color: va
 
 <section class="lower">
   <section class="mfd">
-    <div class="mfd-h"><span>载荷 · 模型信息</span><i id="pl-digest"></i></div>
+    <div class="mfd-h"><span>载荷 · 模型信息</span><i id="pl-digest"></i><span class="osb" id="pl-actions" hidden><button id="pl-unload" title="立即卸载驻留模型释放显存">卸载</button></span></div>
     <div class="rows" id="payload"><div class="empty">尚无模型载入</div></div>
   </section>
   <section class="mfd">
@@ -391,6 +395,7 @@ const flight = { active: false, t0: 0, t0Wall: 0, tFirst: null, tokens: 0, liveR
 const FLIGHTS_KEY = 'ollamaCockpit.flights';
 let flights = loadFlights();
 let cpuPwrPeak = 0;
+let selectedGpuIdx = 0;
 
 function loadFlights() {
   try { return JSON.parse(localStorage.getItem(FLIGHTS_KEY) || '[]'); } catch { return []; }
@@ -424,6 +429,16 @@ function startLive() {
   es.onerror = () => { $('#link').textContent = '座舱服务断开'; $('#link').className = 'bad'; };
   loadModelList();
   fetch('/api/lan').then((r) => r.json()).then((j) => { if (!j.remote) $('#phone-btn').hidden = false; }).catch(() => {});
+  // Sync cross-device persistent flight log when backed by the Rust engine.
+  fetch('/api/flights').then((r) => r.ok ? r.json() : null).then((list) => {
+    if (!Array.isArray(list) || !list.length) return;
+    const seen = new Set(flights.map((f) => f.start));
+    for (const f of list) if (!seen.has(f.start)) flights.push(f);
+    flights.sort((a, b) => (b.start ?? 0) - (a.start ?? 0));
+    flights = flights.slice(0, 120);
+    logKey = null;
+    updateLog();
+  }).catch(() => {});
 }
 
 function shiftSnap(src, off) {
@@ -515,7 +530,9 @@ function energyAt(s) {
 function derive(s) {
   const d = { s };
   d.link = s.link;
-  d.gpu = s.gpus?.[0] ?? null;
+  const gpus = s.gpus ?? [];
+  if (selectedGpuIdx >= gpus.length) selectedGpuIdx = 0;
+  d.gpu = gpus[selectedGpuIdx] ?? gpus[0] ?? null;
   d.win = s.win;
   d.procs = s.win?.procs ?? [];
   d.runner = s.runners.find((r) => r.pid === s.activePid && r.processing) ?? null;
@@ -658,8 +675,21 @@ function updateTop(d) {
     : d.link.ok ? '在终端运行 ollama run，或用下方试飞载入模型' : '启动 Ollama 后自动连接';
   const link = $('#link');
   link.className = d.link.ok ? '' : 'bad';
+  const eng = d.s.engine;
+  const engTag = eng?.kind === 'rust' ? `Rust v${eng.version} · ` : '';
   link.textContent = MODE === 'demo' ? '在线演示 · 回放真实录制数据'
-    : d.link.ok ? `链路正常 · Ollama ${d.link.version ?? '?'}` : `链路中断 ${d.link.err ?? ''}`;
+    : eng?.replay ? `Rust 回放模式 · 真实录制数据`
+    : d.link.ok ? `${engTag}Ollama ${d.link.version ?? '?'}` : `${engTag}链路中断 ${d.link.err ?? ''}`;
+  const recBtn = $('#rec-btn');
+  if (MODE === 'live' && eng?.kind === 'rust' && !eng.replay) {
+    recBtn.hidden = false;
+    const rec = eng.recording;
+    recBtn.classList.toggle('on', !!rec?.active);
+    $('#rec-label').textContent = rec?.active ? '● 停止' : '录制';
+    $('#rec-sub').textContent = rec?.active ? `${rec.frames}帧 · ${Math.round(rec.durationSec)}s` : '黑匣子';
+  } else {
+    recBtn.hidden = true;
+  }
   $('#pwr-total').textContent = fW(d.totPwr);
   $('#pwr-split').textContent = `CPU ${fW(d.cpuPwr)} · GPU ${fW(d.gpuPwr)}`;
   for (const [id, , tip] of LIGHTS) {
@@ -689,24 +719,34 @@ const sec = (t) => `<div class="sec">${t}</div>`;
 
 function updateGpu(d) {
   const g = d.gpu;
+  const gpus = d.s.gpus ?? [];
+  const sel = $('#gpu-sel');
+  if (gpus.length > 1) {
+    sel.hidden = false;
+    sel.innerHTML = gpus.map((x, i) => `<button class="${i === selectedGpuIdx ? 'on' : ''}" data-gi="${i}">#${x.index ?? i}</button>`).join('');
+    sel.querySelectorAll('button').forEach((b) => { b.onclick = () => { selectedGpuIdx = +b.dataset.gi; if (snap) onSnap(snap); }; });
+  } else {
+    sel.hidden = true;
+  }
   $('#gpu-name').textContent = g?.name ?? (d.s.gpuErr ?? '');
-  if (!g) { $('#gpu-rows').innerHTML = `<div class="empty">${esc(d.s.gpuErr ?? '等待 nvidia-smi…')}</div>`; return; }
+  if (!g) { $('#gpu-rows').innerHTML = `<div class="empty">${esc(d.s.gpuErr ?? '等待 GPU 遥测…')}</div>`; return; }
   const bits = reasonBits(g);
   const reasons = REASONS.filter(([b]) => bits & b).map(([, n]) => n).join(' · ') || '无';
   const r = d.rproc;
-  const pstateNote = { P0: '最高性能', P2: '高性能', P3: '中等', P5: '低', P8: '节能' }[g.pstate] ?? '';
+  const pstateNote = { P0: '最高性能', P2: '高性能', P3: '中等', P5: '低', P8: '节能', Metal: '统一内存架构' }[g.pstate] ?? '';
+  const isApple = g.vendor === 'apple';
   $('#gpu-rows').innerHTML = rowsHtml([
-    { k: '显存', v: `${fNum(g.memUsed)} / ${fNum(g.memTotal)} MiB`, bar: g.memUsed / g.memTotal, lvl: lvlOf(g.memUsed / g.memTotal, 0.95, 0.99) },
+    { k: isApple ? 'Metal 内存' : '显存', v: `${fNum(g.memUsed)} / ${fNum(g.memTotal)} MiB`, bar: g.memTotal ? g.memUsed / g.memTotal : null, lvl: g.memTotal ? lvlOf(g.memUsed / g.memTotal, 0.95, 0.99) : 0 },
     r && r.gpuDed != null && { k: '推理进程显存', v: `专用 ${fBytes(r.gpuDed)} + 共享 ${fBytes(r.gpuShared)}`, sub: true,
       title: '来自 Windows「GPU Process Memory」计数器。共享部分其实在系统内存里，比专用显存慢得多。' },
     { k: '计算利用率', v: `${g.util ?? '—'} %`, bar: (g.util ?? 0) / 100, title: '采样期间 GPU 有多少时间在执行计算（不代表模型有多少放在 GPU）' },
-    { k: '显存控制器利用率', v: `${g.memUtil ?? '—'} %`, bar: (g.memUtil ?? 0) / 100, title: '显存读写忙碌程度；大模型解码通常受显存带宽限制' },
-    { k: '核心频率', v: `${fNum(g.smClock)} / ${fNum(g.smClockMax)} MHz`, bar: g.smClock / g.smClockMax },
-    { k: '显存频率', v: `${fNum(g.memClock)} / ${fNum(g.memClockMax)} MHz`, bar: g.memClock / g.memClockMax },
-    { k: '风扇', v: g.fan == null ? '—' : `${g.fan} %`, bar: (g.fan ?? 0) / 100 },
+    (!isApple || g.memUtil != null) && { k: isApple ? '渲染器利用率' : '显存控制器利用率', v: `${g.memUtil ?? '—'} %`, bar: (g.memUtil ?? 0) / 100, title: isApple ? 'Apple Silicon GPU Renderer Utilization' : '显存读写忙碌程度；大模型解码通常受显存带宽限制' },
+    (!isApple || g.smClock != null) && { k: '核心频率', v: `${fNum(g.smClock)} / ${fNum(g.smClockMax)} MHz`, bar: g.smClockMax ? g.smClock / g.smClockMax : null },
+    (!isApple || g.memClock != null) && { k: '显存频率', v: `${fNum(g.memClock)} / ${fNum(g.memClockMax)} MHz`, bar: g.memClockMax ? g.memClock / g.memClockMax : null },
+    (!isApple || g.fan != null) && { k: '风扇', v: g.fan == null ? '—' : `${g.fan} %`, bar: (g.fan ?? 0) / 100 },
     { k: '性能档位', v: `${g.pstate ?? '—'} ${pstateNote}` },
-    { k: 'PCIe 总线', v: g.pcieGen ? `第 ${g.pcieGen} 代 ×${g.pcieWidth}` : '—', title: 'CPU 分载时，层与层之间的数据要经过 PCIe' },
-    { k: '限频原因', v: esc(reasons), lvl: bits & 0xC0 ? 2 : bits & 0x28 ? 1 : 0 },
+    (!isApple || g.pcieGen != null) && { k: 'PCIe 总线', v: g.pcieGen ? `第 ${g.pcieGen} 代 ×${g.pcieWidth}` : '—', title: 'CPU 分载时，层与层之间的数据要经过 PCIe' },
+    (!isApple || g.reasons != null) && { k: '限频原因', v: esc(reasons), lvl: bits & 0xC0 ? 2 : bits & 0x28 ? 1 : 0 },
   ]);
 }
 
@@ -748,6 +788,8 @@ let payloadKey = '';
 function updatePayload(d) {
   const m = d.model;
   const el = $('#payload');
+  const act = $('#pl-actions');
+  if (act) act.hidden = !(MODE === 'live' && m && !d.s.engine?.replay);
   if (!m) {
     if (payloadKey !== 'none') { el.innerHTML = `<div class="empty">尚无模型载入<br><small>在终端运行 <b>ollama run 模型名</b>，或用「试飞」</small></div>`; payloadKey = 'none'; }
     $('#pl-digest').textContent = '';
@@ -931,7 +973,10 @@ function updateLog() {
     </tr>`;
   }).join('') : `<tr><td colspan="12" class="empty" style="text-align:center">暂无记录 · 终端聊天、其他程序调用或点「起飞」都会记在这里</td></tr>`;
 }
-$('#log-clear').onclick = () => { flights = []; saveFlights(); logKey = null; updateLog(); };
+$('#log-clear').onclick = () => {
+  flights = []; saveFlights(); logKey = null; updateLog();
+  if (MODE === 'live') fetch('/api/flights', { method: 'DELETE' }).catch(() => {});
+};
 $('#log-csv').onclick = () => {
   const head = '时间,来源,模型,输入token,输出token,首字延迟_秒,预填_tok每秒,解码_tok每秒,加载_秒,完整耗时_秒,能耗_焦耳,CPU能耗_焦耳,GPU能耗_焦耳,能效_tok每焦耳,截断,冷启动';
   const n = (v, d) => v == null || !isFinite(v) ? '' : v.toFixed(d);
@@ -1577,6 +1622,9 @@ $('#tf-go').onclick = async () => {
     };
     flights.unshift(rec);
     saveFlights();
+    if (MODE === 'live') {
+      fetch('/api/flights', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rec) }).catch(() => {});
+    }
     setStats(rec);
     setStatus(`着陆 · 解码 ${fTps(rec.tgRate)} tok/s · 预填 ${fTps(rec.ppRate)} tok/s${final.done_reason === 'length' ? ' · 达到字数上限' : ''}`);
   } catch (e) {
@@ -1632,15 +1680,51 @@ $('#phone-btn').onclick = async () => {
     <p class="m">二维码里带有访问码，只给自己的手机扫。扫过一次手机会记住，之后直接打开上面的地址即可。</p>
     <p class="m">打不开的话：看电脑上有没有 Windows 防火墙弹窗，勾选「专用网络」并点「允许访问」。</p>
     ${j.urls.length > 1 ? `<p class="m">其他网卡地址：${j.urls.slice(1).map((u) => esc(u.replace(/\?key=.*/, ''))).join('、')}</p>` : ''}`;
-  try {
-    await loadQrLib();
-    new QRCode($('#qr'), { text: link, width: 220, height: 220, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
-  } catch {
-    $('#qr').outerHTML = `<p class="m">二维码组件加载失败（可能没联网）。请在手机浏览器手动输入：</p><p class="url">${esc(link)}</p>`;
+  if (j.qrSvg) {
+    $('#qr').innerHTML = j.qrSvg;
+  } else {
+    try {
+      await loadQrLib();
+      new QRCode($('#qr'), { text: link, width: 220, height: 220, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
+    } catch {
+      $('#qr').outerHTML = `<p class="m">二维码组件加载失败（可能没联网）。请在手机浏览器手动输入：</p><p class="url">${esc(link)}</p>`;
+    }
   }
 };
 $('#phone-close').onclick = () => { $('#phone-modal').hidden = true; };
 $('#phone-modal').onclick = (e) => { if (e.target === $('#phone-modal')) $('#phone-modal').hidden = true; };
+
+// ---------------------------------------------------------------- Rust engine actions (recorder + quick unload)
+$('#rec-btn').onclick = async () => {
+  const active = !!snap?.engine?.recording?.active;
+  if (!active) {
+    await fetch('/api/record/start', { method: 'POST' }).catch(() => {});
+  } else {
+    await fetch('/api/record/stop', { method: 'POST' }).catch(() => {});
+    const res = await fetch('/api/record/export').catch(() => null);
+    if (res?.ok) {
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `ollama-hud-recording-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    }
+  }
+};
+
+$('#pl-unload').onclick = async () => {
+  const model = D?.model?.name;
+  if (!model || MODE !== 'live') return;
+  const btn = $('#pl-unload');
+  btn.disabled = true;
+  btn.textContent = '卸载中…';
+  try {
+    await fetch('/ollama/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, keep_alive: 0 }) });
+  } finally {
+    setTimeout(() => { btn.disabled = false; btn.textContent = '卸载'; }, 1200);
+  }
+};
 
 boot();
 </script>

@@ -1,0 +1,51 @@
+[package]
+name = "ollama-hud"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Jiasheng Fu <felix.fu@mail.utoronto.ca>"]
+description = "Fighter-jet HUD telemetry engine, web cockpit, terminal HUD (TUI), flight recorder & benchmark CLI for local Ollama LLMs"
+license = "MIT"
+repository = "https://github.com/FelixJiashengFu/ollama-hud"
+homepage = "https://felixjiashengfu.github.io/ollama-hud/"
+keywords = ["ollama", "llm", "hud", "telemetry", "tui"]
+categories = ["command-line-utilities", "development-tools", "visualization"]
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["json"] }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+crossterm = "0.28"
+dirs = "6"
+futures-util = "0.3"
+if-addrs = "0.13"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+rand = "0.9"
+ratatui = "0.29"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.33"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Performance",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

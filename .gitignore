@@ -1,3 +1,9 @@
 # access key for phone/LAN access - never publish
 .cockpit-key
 *.log
+
+# Rust build artifacts & local recordings
+/target
+*.recording.json
+flights.jsonl
+

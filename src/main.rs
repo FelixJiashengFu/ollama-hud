@@ -1,0 +1,173 @@
+use std::path::PathBuf;
+
+use anyhow::Result;
+use chrono::Utc;
+use clap::Parser;
+use tracing_subscriber::EnvFilter;
+
+use ollama_hud::auth::{lan_addresses, load_or_create_key};
+use ollama_hud::bench::run_bench;
+use ollama_hud::cli::{
+    Cli, Command, ServeArgs, default_data_dir, default_log_path, normalize_ollama_host,
+};
+use ollama_hud::recorder::{LoadedRecording, summarize_recording};
+use ollama_hud::server::{bind_free_port, serve};
+use ollama_hud::state::AppState;
+use ollama_hud::storage::FlightStore;
+use ollama_hud::telemetry::{spawn_live_collectors, spawn_replay_driver};
+use ollama_hud::tui::run_tui;
+
+const EMBEDDED_INDEX_HTML: &str = include_str!("../index.html");
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("ollama_hud=info".parse()?))
+        .with_target(false)
+        .init();
+
+    let cli = Cli::parse();
+    match cli.command {
+        Some(Command::Serve(args)) => run_serve(args).await,
+        None => run_serve(cli.serve).await,
+        Some(Command::Tui(args)) => run_tui(args).await,
+        Some(Command::Bench(args)) => run_bench(args).await,
+        Some(Command::ReplayInfo { path }) => {
+            let summary = summarize_recording(&path)?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+            Ok(())
+        }
+    }
+}
+
+fn load_ui_html(override_path: Option<&PathBuf>) -> String {
+    if let Some(p) = override_path
+        && let Ok(html) = std::fs::read_to_string(p)
+    {
+        return html;
+    }
+    let adjacent = PathBuf::from("index.html");
+    if adjacent.exists()
+        && let Ok(html) = std::fs::read_to_string(&adjacent)
+    {
+        return html;
+    }
+    EMBEDDED_INDEX_HTML.to_string()
+}
+
+fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "", url])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+async fn run_serve(args: ServeArgs) -> Result<()> {
+    let ollama_url = normalize_ollama_host(&args.ollama);
+    let log_path = args.log.unwrap_or_else(default_log_path);
+    let data_dir = args.data_dir.unwrap_or_else(default_data_dir);
+
+    let key_path = if PathBuf::from(".cockpit-key").exists() {
+        PathBuf::from(".cockpit-key")
+    } else {
+        data_dir.join(".cockpit-key")
+    };
+    let access_key = if args.lan {
+        load_or_create_key(&key_path)
+    } else {
+        String::new()
+    };
+
+    let ui_html = load_ui_html(args.ui_file.as_ref());
+    let replay_mode = args.replay.is_some();
+    let flight_store = if replay_mode {
+        FlightStore::in_memory()
+    } else {
+        FlightStore::load(data_dir.join("flights.jsonl"))
+    };
+
+    let state = AppState::new(
+        ollama_url.clone(),
+        log_path,
+        args.lan,
+        access_key,
+        ui_html,
+        replay_mode,
+        flight_store,
+    );
+
+    if let Some(replay_path) = &args.replay {
+        let recording = LoadedRecording::from_file(replay_path)?;
+        println!(
+            "◆ 回放模式 Replay: {} ({} frames, {:.1}s, {}x)",
+            replay_path.display(),
+            recording.frames.len(),
+            recording.duration_ms() as f64 / 1000.0,
+            args.replay_speed
+        );
+        spawn_replay_driver(state.clone(), recording, args.replay_speed, args.push_ms);
+    } else {
+        spawn_live_collectors(state.clone(), args.push_ms);
+    }
+
+    if let Some(rec_path) = &args.record {
+        state
+            .inner
+            .write()
+            .expect("state lock")
+            .recorder
+            .start(Utc::now().timestamp_millis());
+        println!("● 黑匣子录制已开启 -> {}", rec_path.display());
+    }
+
+    let (listener, port) = bind_free_port(args.lan, args.port).await?;
+    let page_url = format!("http://127.0.0.1:{port}/");
+
+    println!(
+        "◆ Ollama 座舱 (Rust v{})  本机: {page_url}  (Ollama: {ollama_url})  指标: {page_url}metrics",
+        env!("CARGO_PKG_VERSION")
+    );
+    if args.lan {
+        let addrs = lan_addresses();
+        if let Some(first) = addrs.first() {
+            println!(
+                "  手机（同一 Wi-Fi）: http://{first}:{port}/   点右上角「手机」扫码（内置离线二维码）"
+            );
+        } else {
+            println!("  已开启局域网访问，但未检测到 Wi-Fi/有线网卡 IPv4 地址");
+        }
+    }
+    println!("  按 Ctrl+C 停止");
+
+    if args.open {
+        open_browser(&page_url);
+    }
+
+    let record_on_exit = args.record.clone();
+    let state_for_shutdown = state.clone();
+    let shutdown = async move {
+        let _ = tokio::signal::ctrl_c().await;
+        println!("\n正在关闭 Ollama 座舱…");
+        if let Some(path) = record_on_exit {
+            let inner = state_for_shutdown.inner.read().expect("state lock");
+            let hist: Vec<_> = inner.history.iter().cloned().collect();
+            let flights = inner.flight_store.list().to_vec();
+            match inner.recorder.save_to_file(&path, &hist, &flights) {
+                Ok(n) => println!("已保存脱敏回放数据 ({n} 帧) -> {}", path.display()),
+                Err(e) => eprintln!("保存回放数据失败: {e}"),
+            }
+        }
+    };
+
+    serve(state, listener, port, shutdown).await
+}
