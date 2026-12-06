@@ -1,0 +1,498 @@
+use std::convert::Infallible;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use anyhow::Result;
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{Html, IntoResponse, Json, Response};
+use axum::routing::{any, get, post};
+use chrono::Utc;
+use futures_util::StreamExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio_stream::wrappers::BroadcastStream;
+
+use crate::auth::{DENIED_PAGE, extract_cookie_key, is_loopback, lan_addresses, render_qr_svg};
+use crate::metrics::render_prometheus;
+use crate::models::FlightRecord;
+use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+struct KeyQuery {
+    key: Option<String>,
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/", get(serve_index))
+        .route("/index.html", get(serve_index))
+        .route("/api/stream", get(sse_stream))
+        .route("/api/history", get(get_history))
+        .route("/api/snapshot", get(get_snapshot))
+        .route("/api/health", get(get_health))
+        .route("/api/lan", get(get_lan))
+        .route(
+            "/api/flights",
+            get(get_flights).post(post_flight).delete(delete_flights),
+        )
+        .route("/api/stats", get(get_stats))
+        .route("/api/record/start", post(record_start))
+        .route("/api/record/stop", post(record_stop))
+        .route("/api/record/status", get(record_status))
+        .route("/api/record/export", get(record_export))
+        .route("/metrics", get(get_metrics))
+        .route("/ollama/{*path}", any(proxy_ollama))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            lan_auth_guard,
+        ))
+        .with_state(state)
+}
+
+async fn lan_auth_guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    let remote_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+
+    if is_loopback(remote_ip) || !state.lan {
+        return next.run(req).await;
+    }
+
+    if let Ok(Query(q)) = Query::<KeyQuery>::try_from_uri(req.uri())
+        && q.key.as_deref() == Some(state.access_key.as_str())
+    {
+        let cookie = format!(
+            "cockpit_key={}; Path=/; Max-Age=31536000; SameSite=Strict; HttpOnly",
+            state.access_key
+        );
+        return (
+            StatusCode::FOUND,
+            [(LOCATION, "/"), (SET_COOKIE, cookie.as_str())],
+        )
+            .into_response();
+    }
+
+    let cookie_hdr = req.headers().get(COOKIE).and_then(|v| v.to_str().ok());
+    if extract_cookie_key(cookie_hdr) != Some(state.access_key.as_str()) {
+        return (StatusCode::FORBIDDEN, Html(DENIED_PAGE)).into_response();
+    }
+
+    next.run(req).await
+}
+
+async fn serve_index(State(state): State<Arc<AppState>>) -> Response {
+    (
+        [
+            (CONTENT_TYPE, "text/html; charset=utf-8"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        state.ui_html.clone(),
+    )
+        .into_response()
+}
+
+async fn sse_stream(
+    State(state): State<Arc<AppState>>,
+) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+    let initial = serde_json::to_string(&state.build_snapshot()).unwrap_or_else(|_| "{}".into());
+    let rx = state.tx.subscribe();
+
+    let first = futures_util::stream::once(async move {
+        Ok::<Event, Infallible>(Event::default().retry(Duration::from_secs(2)).data(initial))
+    });
+    let live = BroadcastStream::new(rx).filter_map(|res| async move {
+        match res {
+            Ok(data) => Some(Ok::<Event, Infallible>(Event::default().data(data))),
+            Err(_) => None,
+        }
+    });
+
+    Sse::new(first.chain(live)).keep_alive(KeepAlive::default())
+}
+
+async fn get_history(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let hist = state
+        .inner
+        .read()
+        .expect("state lock")
+        .history
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    Json(json!(hist))
+}
+
+async fn get_snapshot(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let snap = state.build_snapshot();
+    Json(serde_json::to_value(snap).unwrap_or(Value::Null))
+}
+
+async fn get_health(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let now = Utc::now().timestamp_millis();
+    let inner = state.inner.read().expect("state lock");
+    let rec = inner.recorder.status(now);
+    Json(json!({
+        "ok": true,
+        "engine": "rust",
+        "version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "uptimeSec": state.started_at.elapsed().as_secs(),
+        "ollamaOk": inner.link.ok,
+        "replay": state.replay_mode,
+        "recording": rec,
+    }))
+}
+
+async fn get_lan(State(state): State<Arc<AppState>>, ext: axum::http::Extensions) -> Json<Value> {
+    let local = ext
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_none_or(|ci| is_loopback(ci.0.ip()));
+    if !local {
+        return Json(json!({ "lan": state.lan, "remote": true }));
+    }
+    let port = state.listen_port();
+    let urls: Vec<String> = if state.lan {
+        lan_addresses()
+            .into_iter()
+            .map(|a| format!("http://{a}:{port}/?key={}", state.access_key))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let qr_svg = urls.first().and_then(|u| render_qr_svg(u));
+    Json(json!({
+        "lan": state.lan,
+        "port": port,
+        "urls": urls,
+        "qrSvg": qr_svg,
+    }))
+}
+
+async fn get_flights(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let list = state
+        .inner
+        .read()
+        .expect("state lock")
+        .flight_store
+        .list()
+        .to_vec();
+    Json(json!(list))
+}
+
+async fn post_flight(
+    State(state): State<Arc<AppState>>,
+    Json(rec): Json<FlightRecord>,
+) -> (StatusCode, Json<Value>) {
+    state.record_flight(rec);
+    (StatusCode::CREATED, Json(json!({ "ok": true })))
+}
+
+async fn delete_flights(State(state): State<Arc<AppState>>) -> Json<Value> {
+    state
+        .inner
+        .write()
+        .expect("state lock")
+        .flight_store
+        .clear();
+    Json(json!({ "ok": true }))
+}
+
+async fn get_stats(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let stats = state
+        .inner
+        .read()
+        .expect("state lock")
+        .flight_store
+        .compute_stats();
+    Json(json!(stats))
+}
+
+async fn record_start(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let now = Utc::now().timestamp_millis();
+    let mut inner = state.inner.write().expect("state lock");
+    inner.recorder.start(now);
+    Json(json!({ "ok": true, "status": inner.recorder.status(now) }))
+}
+
+async fn record_stop(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let now = Utc::now().timestamp_millis();
+    let mut inner = state.inner.write().expect("state lock");
+    inner.recorder.stop();
+    Json(json!({ "ok": true, "status": inner.recorder.status(now) }))
+}
+
+async fn record_status(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let now = Utc::now().timestamp_millis();
+    let inner = state.inner.read().expect("state lock");
+    Json(json!(inner.recorder.status(now)))
+}
+
+async fn record_export(State(state): State<Arc<AppState>>) -> Response {
+    let inner = state.inner.read().expect("state lock");
+    let hist: Vec<_> = inner.history.iter().cloned().collect();
+    let flights = inner.flight_store.list().to_vec();
+    let bundle = inner.recorder.export_bundle(&hist, &flights);
+    drop(inner);
+
+    match serde_json::to_string(&bundle) {
+        Ok(body) => (
+            StatusCode::OK,
+            [
+                (CONTENT_TYPE, "application/json; charset=utf-8"),
+                (CACHE_CONTROL, "no-store"),
+            ],
+            body,
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn get_metrics(State(state): State<Arc<AppState>>) -> Response {
+    let snap = state.build_snapshot();
+    let body = render_prometheus(&snap);
+    (
+        StatusCode::OK,
+        [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
+/// Streaming pass-through proxy to Ollama; dropping the browser stream immediately cancels upstream generation.
+async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or("/");
+    let tail = path_and_query
+        .strip_prefix("/ollama")
+        .unwrap_or(path_and_query);
+    let target = format!("{}{}", state.ollama_url, tail);
+
+    let method = req.method().clone();
+    let body_bytes = match axum::body::to_bytes(req.into_body(), 32 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut upstream = state
+        .http
+        .request(method.clone(), &target)
+        .header("content-type", "application/json");
+    if method != axum::http::Method::GET
+        && method != axum::http::Method::HEAD
+        && !body_bytes.is_empty()
+    {
+        upstream = upstream.body(body_bytes);
+    }
+
+    match upstream.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            let ct = resp
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/json")
+                .to_string();
+            let stream = resp.bytes_stream();
+            let body = Body::from_stream(stream);
+            let mut out = Response::new(body);
+            *out.status_mut() = status;
+            if let Ok(hv) = HeaderValue::from_str(&ct) {
+                out.headers_mut().insert(CONTENT_TYPE, hv);
+            }
+            out.headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            out
+        }
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn bind_free_port(lan: bool, base_port: u16) -> Result<(TcpListener, u16)> {
+    let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
+    for port in base_port..base_port.saturating_add(20) {
+        match TcpListener::bind((host, port)).await {
+            Ok(listener) => return Ok((listener, port)),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    anyhow::bail!(
+        "no free port found in range {base_port}..{}",
+        base_port + 20
+    )
+}
+
+pub async fn serve(
+    state: Arc<AppState>,
+    listener: TcpListener,
+    port: u16,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    state.port.store(port, Ordering::Relaxed);
+    let app = build_router(state);
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::Method;
+    use tower::ServiceExt;
+
+    use crate::storage::FlightStore;
+
+    #[tokio::test]
+    async fn health_metrics_and_flights_endpoints_work() {
+        let state = AppState::new(
+            "http://127.0.0.1:11434".into(),
+            "server.log".into(),
+            false,
+            "testkey12345".into(),
+            "<html>hud</html>".into(),
+            false,
+            FlightStore::in_memory(),
+        );
+        let app = build_router(state);
+
+        // /api/health
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let val: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(val["engine"], "rust");
+        assert_eq!(val["ok"], true);
+
+        // /metrics
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mbytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let mtext = String::from_utf8(mbytes.to_vec()).unwrap();
+        assert!(mtext.contains("ollama_hud_up"));
+
+        // POST /api/flights then GET /api/stats
+        let flight = json!({
+            "start": 1000,
+            "end": 2000,
+            "model": "qwen3:8b",
+            "promptTokens": 40,
+            "decoded": 120,
+            "ttft": 0.25,
+            "ppRate": 160.0,
+            "tgRate": 45.5,
+            "energyJ": 240.0
+        });
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/flights")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(flight.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/stats")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let sbytes = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let stats: Value = serde_json::from_slice(&sbytes).unwrap();
+        assert_eq!(stats[0]["model"], "qwen3:8b");
+        assert_eq!(stats[0]["totalDecodedTokens"], 120);
+
+        // Recorder start -> stop -> export
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/record/start")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/record/export")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+}
