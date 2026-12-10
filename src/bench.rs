@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::cli::{BenchArgs, ThinkMode, normalize_ollama_host};
+use crate::cli::{BenchArgs, ThinkMode, parse_ollama_host};
 use crate::models::FlightRecord;
 
 struct PresetSpec {
@@ -79,30 +79,34 @@ pub struct BenchSummary {
 }
 
 pub async fn run_bench(args: BenchArgs) -> Result<()> {
-    let base = normalize_ollama_host(&args.ollama);
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(600))
-        .build()?;
-
-    let model = match args.model {
-        Some(m) => m,
-        None => auto_pick_model(&client, &base).await?,
-    };
-
-    let presets: Vec<PresetSpec> = if let Some(custom) = args.prompt {
+    let base = parse_ollama_host(&args.ollama)?;
+    anyhow::ensure!(args.repeat > 0, "--repeat must be greater than zero");
+    let presets = if let Some(custom) = args.prompt {
         vec![PresetSpec {
             name: "custom",
             prompt: custom,
             default_max: 256,
         }]
     } else {
-        args.presets.split(',').filter_map(build_preset).collect()
+        args.presets
+            .split(',')
+            .map(|name| {
+                build_preset(name).with_context(|| {
+                    format!("unknown preset {name:?} (choose sprint, cruise, prefill, or code)")
+                })
+            })
+            .collect::<Result<Vec<_>>>()?
     };
-    anyhow::ensure!(
-        !presets.is_empty(),
-        "no valid presets selected (valid: sprint, cruise, prefill, code)"
-    );
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(600))
+        .build()?;
+    let model = match args.model {
+        Some(m) => m,
+        None => auto_pick_model(&client, &base).await?,
+    };
 
     println!("╔══════════════════════════════════════════════════════════════════════════════╗");
     println!("║  ◆ OLLAMA HUD · AUTOMATED TEST FLIGHT BENCHMARK (Rust Native)               ║");
@@ -116,14 +120,19 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
     let mut runs = Vec::new();
     for preset in &presets {
         let max_tok = args.max_tokens.unwrap_or(preset.default_max);
-        for iter in 1..=args.repeat.max(1) {
+        for iter in 1..=args.repeat {
             if args.cold {
                 print!(
                     "  [{}/{} #{}] unloading for cold start...",
                     preset.name, model, iter
                 );
                 let _ = std::io::stdout().flush();
-                unload_model(&client, &base, &model).await;
+                tokio::time::timeout(
+                    Duration::from_secs(20),
+                    unload_model(&client, &base, &model),
+                )
+                .await
+                .context("could not confirm the model was unloaded within 20 seconds")??;
                 println!(" done");
             }
             print!("  [{:<7} #{iter}] flying...", preset.name);
@@ -142,13 +151,14 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
             .await?;
 
             println!(
-                "  TTFT {:>5.2}s | PP {:>6.1} tok/s | TG {:>6.1} tok/s | Load {:>5.2}s | {}/{} tok",
-                rec.ttft.unwrap_or(0.0),
-                rec.pp_rate.unwrap_or(0.0),
-                rec.tg_rate.unwrap_or(0.0),
-                rec.load.unwrap_or(0.0),
-                rec.prompt_tokens.unwrap_or(0),
-                rec.decoded.unwrap_or(0),
+                "  TTFT {:>5} s | PP {:>6} tok/s | TG {:>6} tok/s | Load {:>5} s | {}/{} tok",
+                display_measurement(rec.ttft, 2),
+                display_measurement(rec.pp_rate, 1),
+                display_measurement(rec.tg_rate, 1),
+                display_measurement(rec.load, 2),
+                rec.prompt_tokens
+                    .map_or_else(|| "—".into(), |n| n.to_string()),
+                rec.decoded.map_or_else(|| "—".into(), |n| n.to_string()),
             );
             runs.push(BenchRun {
                 preset: preset.name.to_string(),
@@ -177,15 +187,15 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
     println!();
     println!("  ─── SUMMARY ──────────────────────────────────────────────────────────────────");
     println!(
-        "  Decode (TG): mean {:>6.2} tok/s · P50 {:>6.2} tok/s · P95 {:>6.2} tok/s",
-        summary.mean_tg_tps.unwrap_or(0.0),
-        summary.p50_tg_tps.unwrap_or(0.0),
-        summary.p95_tg_tps.unwrap_or(0.0),
+        "  Decode (TG): mean {:>6} tok/s · P50 {:>6} tok/s · P95 {:>6} tok/s",
+        display_measurement(summary.mean_tg_tps, 2),
+        display_measurement(summary.p50_tg_tps, 2),
+        display_measurement(summary.p95_tg_tps, 2),
     );
     println!(
-        "  Prefill (PP): mean {:>6.1} tok/s   |   Mean TTFT: {:.3}s",
-        summary.mean_pp_tps.unwrap_or(0.0),
-        summary.mean_ttft_sec.unwrap_or(0.0),
+        "  Prefill (PP): mean {:>6} tok/s   |   Mean TTFT: {} s",
+        display_measurement(summary.mean_pp_tps, 1),
+        display_measurement(summary.mean_ttft_sec, 3),
     );
 
     if let Some(json_path) = args.json {
@@ -199,19 +209,20 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
         for r in &summary.runs {
             let rec = &r.record;
             csv.push_str(&format!(
-                "{},{},{},{},{},{:.4},{:.2},{:.2},{:.2},{:.4},{:.4},{}\n",
+                "{},{},\"{}\",{},{},{},{},{},{},{},{},{}\n",
                 r.preset,
                 r.iteration,
-                model,
-                rec.prompt_tokens.unwrap_or(0),
-                rec.decoded.unwrap_or(0),
-                rec.ttft.unwrap_or(0.0),
-                rec.pp_rate.unwrap_or(0.0),
-                rec.tg_rate.unwrap_or(0.0),
-                rec.tpot_ms.unwrap_or(0.0),
-                rec.load.unwrap_or(0.0),
-                rec.total.unwrap_or(0.0),
-                rec.cold as u8
+                model.replace('"', "\"\""),
+                rec.prompt_tokens
+                    .map_or_else(String::new, |n| n.to_string()),
+                rec.decoded.map_or_else(String::new, |n| n.to_string()),
+                format_measurement(rec.ttft, 4, ""),
+                format_measurement(rec.pp_rate, 2, ""),
+                format_measurement(rec.tg_rate, 2, ""),
+                format_measurement(rec.tpot_ms, 2, ""),
+                format_measurement(rec.load, 4, ""),
+                format_measurement(rec.total, 4, ""),
+                u8::from(rec.cold)
             ));
         }
         std::fs::write(&csv_path, csv)?;
@@ -221,8 +232,17 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
     Ok(())
 }
 
+fn format_measurement(value: Option<f64>, decimals: usize, missing: &str) -> String {
+    value.map_or_else(|| missing.into(), |v| format!("{v:.decimals$}"))
+}
+
+fn display_measurement(value: Option<f64>, decimals: usize) -> String {
+    format_measurement(value, decimals, "—")
+}
+
 async fn auto_pick_model(client: &reqwest::Client, base: &str) -> Result<String> {
     if let Ok(resp) = client.get(format!("{base}/api/ps")).send().await
+        && let Ok(resp) = resp.error_for_status()
         && let Ok(val) = resp.json::<Value>().await
         && let Some(name) = val.pointer("/models/0/name").and_then(|v| v.as_str())
     {
@@ -232,7 +252,8 @@ async fn auto_pick_model(client: &reqwest::Client, base: &str) -> Result<String>
         .get(format!("{base}/api/tags"))
         .send()
         .await
-        .with_context(|| format!("could not connect to Ollama at {base}"))?;
+        .with_context(|| format!("could not connect to Ollama at {base}"))?
+        .error_for_status()?;
     let val: Value = resp.json().await?;
     val.pointer("/models/0/name")
         .and_then(|v| v.as_str())
@@ -240,27 +261,42 @@ async fn auto_pick_model(client: &reqwest::Client, base: &str) -> Result<String>
         .context("no models installed in Ollama")
 }
 
-async fn unload_model(client: &reqwest::Client, base: &str, model: &str) {
-    let _ = client
+async fn unload_model(client: &reqwest::Client, base: &str, model: &str) -> Result<()> {
+    client
         .post(format!("{base}/api/generate"))
-        .json(&json!({ "model": model, "keep_alive": 0 }))
+        .json(&json!({ "model": model, "keep_alive": 0, "stream": false }))
         .send()
-        .await;
-    let t0 = Instant::now();
-    while t0.elapsed() < Duration::from_secs(20) {
-        if let Ok(resp) = client.get(format!("{base}/api/ps")).send().await
-            && let Ok(val) = resp.json::<Value>().await
-        {
-            let still_loaded = val
-                .get("models")
-                .and_then(|v| v.as_array())
-                .is_some_and(|arr| {
-                    arr.iter()
-                        .any(|m| m.get("name").and_then(|n| n.as_str()) == Some(model))
-                });
-            if !still_loaded {
-                return;
-            }
+        .await?
+        .error_for_status()
+        .context("Ollama refused to unload the model")?;
+    let canonical = if model
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| name.contains(':'))
+    {
+        model.to_owned()
+    } else {
+        format!("{model}:latest")
+    };
+    loop {
+        let val = client
+            .get(format!("{base}/api/ps"))
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?;
+        let models = val
+            .get("models")
+            .and_then(Value::as_array)
+            .context("Ollama /api/ps response has no model list")?;
+        if !models.iter().any(|m| {
+            m.get("name")
+                .or_else(|| m.get("model"))
+                .and_then(Value::as_str)
+                .is_some_and(|name| name == model || name == canonical)
+        }) {
+            return Ok(());
         }
         sleep(Duration::from_millis(300)).await;
     }
@@ -307,48 +343,10 @@ async fn run_single_flight(
         resp.status()
     );
 
-    let mut stream = resp.bytes_stream();
-    let mut buf = String::new();
-    let mut t_first: Option<Duration> = None;
-    let mut final_chunk: Option<Value> = None;
-
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-        buf.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(idx) = buf.find('\n') {
-            let line = buf[..idx].trim().to_string();
-            buf.drain(..=idx);
-            if line.is_empty() {
-                continue;
-            }
-            let val: Value = serde_json::from_str(&line)?;
-            if let Some(err) = val.get("error").and_then(|e| e.as_str()) {
-                anyhow::bail!("Ollama error: {err}");
-            }
-            let piece_non_empty = val
-                .get("response")
-                .and_then(|v| v.as_str())
-                .is_some_and(|s| !s.is_empty())
-                || val
-                    .get("thinking")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|s| !s.is_empty());
-            if piece_non_empty && t_first.is_none() {
-                t_first = Some(t0.elapsed());
-            }
-            if val.get("done").and_then(|v| v.as_bool()) == Some(true) {
-                final_chunk = Some(val);
-            }
-        }
-    }
-
-    let f = final_chunk.context("stream ended without final stats chunk")?;
+    let (f, t_first) = read_generate_stream(resp.bytes_stream(), t0).await?;
     let ns = 1_000_000_000.0;
-    let prompt_tokens = f
-        .get("prompt_eval_count")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let decoded = f.get("eval_count").and_then(|v| v.as_u64()).unwrap_or(0);
+    let prompt_tokens = f.get("prompt_eval_count").and_then(Value::as_u64);
+    let decoded = f.get("eval_count").and_then(Value::as_u64);
     let pp_dur = f.get("prompt_eval_duration").and_then(|v| v.as_f64());
     let eval_dur = f.get("eval_duration").and_then(|v| v.as_f64());
     let load_dur = f.get("load_duration").and_then(|v| v.as_f64());
@@ -366,20 +364,23 @@ async fn run_single_flight(
             ThinkMode::Auto => "auto".into(),
         }),
         ctx: ctx.map(u64::from),
-        prompt_tokens: Some(prompt_tokens),
-        decoded: Some(decoded),
+        prompt_tokens,
+        decoded,
         ttft: t_first.map(|d| d.as_secs_f64()),
-        pp_rate: pp_dur
-            .filter(|&d| d > 0.0)
-            .map(|d| prompt_tokens as f64 / (d / ns)),
-        tg_rate: eval_dur
-            .filter(|&d| d > 0.0)
-            .map(|d| decoded as f64 / (d / ns)),
-        tpot_ms: eval_dur
-            .filter(|_| decoded > 0)
-            .map(|d| (d / 1_000_000.0) / decoded as f64),
-        load: load_dur.map(|d| d / ns),
-        total: total_dur.map(|d| d / ns),
+        pp_rate: prompt_tokens
+            .zip(pp_dur)
+            .filter(|&(_, d)| d > 0.0)
+            .map(|(count, d)| count as f64 / (d / ns)),
+        tg_rate: decoded
+            .zip(eval_dur)
+            .filter(|&(_, d)| d > 0.0)
+            .map(|(count, d)| count as f64 / (d / ns)),
+        tpot_ms: decoded
+            .zip(eval_dur)
+            .filter(|&(count, d)| count > 0 && d > 0.0)
+            .map(|(count, d)| (d / 1_000_000.0) / count as f64),
+        load: load_dur.filter(|&d| d >= 0.0).map(|d| d / ns),
+        total: total_dur.filter(|&d| d >= 0.0).map(|d| d / ns),
         cpu_j: None,
         gpu_j: None,
         energy_j: None,
@@ -388,8 +389,65 @@ async fn run_single_flight(
             .and_then(|v| v.as_str())
             .map(ToString::to_string),
         truncated: false,
-        trunc_checked: true,
+        trunc_checked: false,
     })
+}
+
+async fn read_generate_stream<B, E>(
+    stream: impl futures_util::Stream<Item = std::result::Result<B, E>>,
+    started: Instant,
+) -> Result<(Value, Option<Duration>)>
+where
+    B: AsRef<[u8]>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+    futures_util::pin_mut!(stream);
+    let mut buf = Vec::new();
+    let mut first = None;
+    while let Some(bytes) = stream.next().await {
+        let bytes = bytes?;
+        for part in bytes.as_ref().split_inclusive(|&b| b == b'\n') {
+            anyhow::ensure!(
+                part.len() <= MAX_LINE_BYTES - buf.len(),
+                "Ollama NDJSON line is too large"
+            );
+            buf.extend_from_slice(part);
+            if part.ends_with(b"\n") {
+                if let Some(final_chunk) = parse_generate_line(&buf, started, &mut first)? {
+                    return Ok((final_chunk, first));
+                }
+                buf.clear();
+            }
+        }
+    }
+    let final_chunk = parse_generate_line(&buf, started, &mut first)?
+        .context("stream ended without final stats chunk")?;
+    Ok((final_chunk, first))
+}
+
+fn parse_generate_line(
+    line: &[u8],
+    started: Instant,
+    first: &mut Option<Duration>,
+) -> Result<Option<Value>> {
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let val: Value = serde_json::from_slice(line).context("invalid Ollama NDJSON")?;
+    if let Some(err) = val.get("error").and_then(Value::as_str) {
+        anyhow::bail!("Ollama error: {err}");
+    }
+    if first.is_none()
+        && ["response", "thinking"].iter().any(|key| {
+            val.get(key)
+                .and_then(Value::as_str)
+                .is_some_and(|piece| !piece.is_empty())
+        })
+    {
+        *first = Some(started.elapsed());
+    }
+    Ok((val.get("done").and_then(Value::as_bool) == Some(true)).then_some(val))
 }
 
 fn mean(vals: &[f64]) -> Option<f64> {
@@ -419,5 +477,18 @@ mod tests {
         assert_eq!(mean(&data), Some(30.0));
         assert_eq!(percentile(&data, 50.0), Some(30.0));
         assert_eq!(percentile(&data, 95.0), Some(50.0));
+    }
+
+    #[tokio::test]
+    async fn reads_split_utf8_and_final_ndjson_without_newline() {
+        let line = "{\"thinking\":\"你好\"}\n{\"done\":true,\"eval_count\":2}".as_bytes();
+        let start_of_chinese = line.iter().position(|b| !b.is_ascii()).unwrap();
+        let chunks = futures_util::stream::iter([
+            Ok::<_, std::io::Error>(&line[..start_of_chinese + 1]),
+            Ok(&line[start_of_chinese + 1..]),
+        ]);
+        let (stats, ttft) = read_generate_stream(chunks, Instant::now()).await.unwrap();
+        assert_eq!(stats["eval_count"], 2);
+        assert!(ttft.is_some());
     }
 }

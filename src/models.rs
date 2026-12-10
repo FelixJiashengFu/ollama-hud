@@ -78,9 +78,9 @@ pub struct ProcessTelemetryWire {
     pub cpu: f64,
     pub ws: u64,
     #[serde(rename = "priv")]
-    pub priv_bytes: u64,
-    pub threads: usize,
-    pub handles: usize,
+    pub priv_bytes: Option<u64>,
+    pub threads: Option<usize>,
+    pub handles: Option<usize>,
     pub started: Option<String>,
     pub io_read: Option<f64>,
     pub io_write: Option<f64>,

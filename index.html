@@ -1,53 +1,17 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ollama 座舱</title>
+<title>Ollama HUD</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1l7 7-7 7-7-7z' fill='%235dffa8'/%3E%3C/svg%3E">
 <style>
-:root {
-  --bg: #020705;
-  --line: rgba(93, 255, 168, 0.14);
-  --line-strong: rgba(93, 255, 168, 0.34);
-  --hud: #5dffa8;
-  --hud-dim: #2f9a68;
-  --glow: rgba(93, 255, 168, 0.55);
-  --cyan: #59e3ff;
-  --amber: #ffb627;
-  --red: #ff4d4d;
-  --magenta: #ff7ad9;
-  --text: #c9f7df;
-  --muted: #6fa58b;
-  --faint: #3f6e58;
-  --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace;
-}
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
-body {
-  background: radial-gradient(ellipse at 50% 20%, #08201a 0%, var(--bg) 62%) fixed, var(--bg);
-  color: var(--text);
-  font: 13px/1.35 var(--mono);
-  display: grid;
-  grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 8px;
-  padding: 8px;
-  height: 100vh;
-  overflow: hidden;
-}
+html, body { margin: 0; }
 button, select, input, textarea { font: inherit; color: inherit; }
 
 /* ---------- top bar ---------- */
-.top { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
-.box { border: 1px solid var(--line); border-radius: 6px; background: rgba(6, 18, 14, 0.85); padding: 6px 10px; }
-.brand { display: flex; align-items: center; gap: 10px; }
-.brand .logo { color: var(--hud); font-size: 22px; text-shadow: 0 0 10px var(--glow); }
-.brand b { display: block; color: var(--hud); letter-spacing: 0.16em; text-shadow: 0 0 8px var(--glow); }
-.brand small, .callsign small, .pwr small { color: var(--muted); font-size: 11px; }
-.callsign { min-width: 210px; display: flex; flex-direction: column; justify-content: center; }
-.callsign b { color: var(--text); font-size: 15px; }
-.callsign span { color: var(--muted); font-size: 11px; }
-.ann { flex: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; min-width: 460px; }
+.ann { flex: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; min-width: 0; }
 .light {
   border: 1px solid rgba(93, 255, 168, 0.1); border-radius: 3px; padding: 2px 4px; text-align: center;
   color: #2b4a3c; background: #040b08; font-size: 11.5px; line-height: 1.2; cursor: default; overflow: hidden;
@@ -65,65 +29,21 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .master.on.warn { background: #3a0606; color: var(--red); border-color: var(--red); box-shadow: 0 0 14px rgba(255, 77, 77, 0.55); }
 .master.on.flash { animation: flash 0.55s steps(2, start) infinite; }
 @keyframes flash { 50% { filter: brightness(0.35); } }
-.pwr { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; min-width: 140px; }
-.pwr b { font-size: 20px; color: var(--magenta); text-shadow: 0 0 8px rgba(255, 122, 217, 0.6); font-variant-numeric: tabular-nums; }
-.pwr span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.phone { display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; color: var(--hud); min-width: 64px; }
-.phone b { font-size: 14px; text-shadow: 0 0 8px var(--glow); }
-.phone small { color: var(--muted); font-size: 11px; }
-.phone:hover { border-color: var(--line-strong); box-shadow: 0 0 10px rgba(93, 255, 168, 0.25); }
-.phone[hidden] { display: none; }
 .rec-btn.on { color: var(--red); border-color: rgba(255, 77, 77, 0.7); background: rgba(255, 77, 77, 0.12); box-shadow: 0 0 12px rgba(255, 77, 77, 0.4); }
-.rec-btn.on b { color: var(--red); text-shadow: 0 0 8px rgba(255, 77, 77, 0.7); animation: flash 1s steps(2, start) infinite; }
-.modal { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(0, 0, 0, 0.72); padding: 16px; }
-.modal[hidden] { display: none; }
-.modal-card { width: min(440px, 100%); border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px 14px; background: #06120e; box-shadow: 0 0 40px rgba(93, 255, 168, 0.12); }
-.modal-card p { margin: 6px 0; line-height: 1.6; }
-.modal-card .url { color: var(--hud); font-size: 16px; text-align: center; word-break: break-all; }
-.modal-card .m { color: var(--muted); font-size: 12px; }
 #qr { width: fit-content; margin: 8px auto; padding: 10px; background: #fff; border-radius: 4px; }
 #qr svg { display: block; width: 220px; height: 220px; }
-.gh { display: flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
-.gh svg { width: 24px; height: 24px; fill: var(--text); flex: none; }
-.gh b { display: block; font-size: 14px; }
-.gh small { display: block; color: var(--amber); font-size: 11.5px; white-space: nowrap; }
-.gh i { font-style: normal; }
-.gh:hover { border-color: var(--amber); box-shadow: 0 0 12px rgba(255, 182, 39, 0.35); }
-.gh:hover svg { fill: var(--amber); }
-.demo-note a { color: var(--hud); }
-.clock { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; min-width: 150px; }
-.clock b { font-size: 20px; color: var(--hud); letter-spacing: 0.08em; text-shadow: 0 0 8px var(--glow); font-variant-numeric: tabular-nums; }
-.clock span { font-size: 11px; color: var(--muted); }
-.clock span.bad { color: var(--red); }
-
 /* ---------- panels ---------- */
-.deck { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.7fr) minmax(300px, 1fr); gap: 8px; min-height: 0; }
-.lower { display: grid; grid-template-columns: 1fr 1.05fr 0.95fr 1.2fr 1.5fr; gap: 8px; min-height: 0; }
 .mfd {
   position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0;
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
   background: linear-gradient(180deg, rgba(9, 24, 19, 0.94), rgba(4, 12, 9, 0.94));
   box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.55);
 }
-.mfd::before {
-  content: ""; position: absolute; inset: -1px; pointer-events: none;
-  --c: var(--hud-dim);
-  background:
-    linear-gradient(var(--c), var(--c)) top left / 14px 2px no-repeat,
-    linear-gradient(var(--c), var(--c)) top left / 2px 14px no-repeat,
-    linear-gradient(var(--c), var(--c)) top right / 14px 2px no-repeat,
-    linear-gradient(var(--c), var(--c)) top right / 2px 14px no-repeat,
-    linear-gradient(var(--c), var(--c)) bottom left / 14px 2px no-repeat,
-    linear-gradient(var(--c), var(--c)) bottom left / 2px 14px no-repeat,
-    linear-gradient(var(--c), var(--c)) bottom right / 14px 2px no-repeat,
-    linear-gradient(var(--c), var(--c)) bottom right / 2px 14px no-repeat;
-}
 .mfd-h {
   display: flex; align-items: baseline; gap: 8px; flex: none;
   color: var(--hud); font-size: 13px; font-weight: 700; letter-spacing: 0.08em;
   border-bottom: 1px solid var(--line); padding-bottom: 5px; margin-bottom: 6px; text-shadow: 0 0 6px var(--glow);
 }
-.mfd-h > span:first-child { white-space: nowrap; }
 .mfd-h i { margin-left: auto; font-style: normal; font-weight: 400; letter-spacing: 0; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .osb { margin-left: auto; display: flex; gap: 4px; }
 .osb button, .btn {
@@ -220,147 +140,667 @@ td.src-test { color: var(--hud); } td.src-runner { color: var(--cyan); }
 td.hi { color: var(--hud); }
 td.bad { color: var(--red); } td.warn { color: var(--amber); } td.ok { color: var(--hud-dim); }
 
-/* ---------- responsive ---------- */
-@media (max-width: 1500px) {
-  .ann { min-width: 0; flex-basis: 100%; order: 5; }
+/* ---------- workspace ---------- */
+:root {
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace;
+  color-scheme: dark;
+  --bg: #080e0d;
+  --surface: #101916;
+  --surface-raised: #15211c;
+  --input: #0b1410;
+  --line: #263b32;
+  --line-strong: #3b594a;
+  --hud: #80f5b2;
+  --hud-dim: #52ab7c;
+  --glow: rgba(98, 230, 155, .32);
+  --cyan: #7fd4fb;
+  --amber: #ffc274;
+  --red: #ff8c8c;
+  --magenta: #eda4de;
+  --text: #e3f0e9;
+  --muted: #a0b6ab;
+  --faint: #829e90;
+  --canvas: #0a1511;
+  --sans: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
 }
-@media (max-width: 1700px), (max-height: 860px) {
-  body { height: auto; overflow: auto; grid-template-rows: auto 620px auto; }
-  .lower { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: 440px; }
-  .lower > :nth-child(-n+3) { grid-column: span 2; }
-  .lower > :nth-child(n+4) { grid-column: span 3; }
+[hidden] { display: none !important; }
+html { height: auto; min-height: 100%; }
+body {
+  display: block; height: auto; min-height: 100dvh; overflow: visible; padding: 0;
+  color: var(--text); background: var(--bg); font: 14px/1.45 var(--sans);
 }
-@media (max-width: 1360px) {
-  body { grid-template-rows: auto auto auto; }
-  .deck { grid-template-columns: 1fr 1fr; }
-  .hud-box { grid-column: 1 / -1; order: -1; height: 58vh; min-height: 380px; }
-  .deck .mfd { min-height: 460px; }
-  .lower { grid-template-columns: 1fr 1fr; grid-auto-rows: 420px; }
-  .lower > * { grid-column: auto !important; }
-  .lower > :nth-child(5) { grid-column: 1 / -1 !important; }
-  .ann { min-width: 0; flex-basis: 100%; order: 5; }
+button, select, input, textarea { accent-color: var(--hud); }
+:focus-visible { outline: 2px solid var(--hud); outline-offset: 3px; }
+a { color: var(--hud); }
+.site-head { border-bottom: 1px solid var(--line); background: var(--surface); }
+.site-head-inner, .workspace {
+  width: min(100% - 48px, 1580px); margin-inline: auto;
 }
-@media (max-width: 760px) {
-  body { padding: 6px; }
-  .deck, .lower { grid-template-columns: 1fr; }
-  .lower > :nth-child(5) { grid-column: auto !important; }
-  .hud-box { height: 95vw; min-height: 340px; }
-  .ann { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .callsign, .clock, .pwr { flex: 1; }
+.site-head-inner {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 70px;
+}
+.brand { display: flex; align-items: center; gap: 12px; line-height: 1.3; }
+.brand-icon {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 8px;
+  color: var(--hud); background: color-mix(in srgb, var(--hud) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--hud) 34%, var(--surface));
+}
+.brand-icon svg, .control svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.brand b { display: block; color: var(--text); letter-spacing: 0; font-size: 17px; text-shadow: none; white-space: nowrap; }
+.brand small { color: var(--muted); font-size: 12px; }
+.toolbar, .actions, .select-field { display: flex; align-items: center; gap: 8px; }
+.toolbar { flex-wrap: wrap; justify-content: flex-end; }
+.select-field { color: var(--muted); font-size: 12px; }
+.control {
+  min-height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 10px;
+  background: var(--surface-raised); color: var(--text); text-decoration: none; cursor: pointer;
+}
+.control:hover { border-color: var(--hud-dim); color: var(--hud); }
+.control:disabled { opacity: .55; cursor: wait; }
+.control-icon { min-width: 36px; padding: 4px; }
+.control select, select.control { text-align: start; }
+.workspace { padding-block: 22px 40px; }
+.workspace-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px 22px; margin-bottom: 16px; }
+.workspace-intro h1 { font-size: clamp(24px, 3vw, 36px); letter-spacing: -.035em; line-height: 1.1; margin: 0 0 5px; }
+.workspace-intro p { color: var(--muted); margin: 0; max-width: 44rem; }
+.actions { flex-wrap: wrap; justify-content: flex-end; }
+.link-state { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: normal; }
+.link-state::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.link-state[data-state="live"] { color: var(--hud); }
+.link-state[data-state="demo"], .link-state[data-state="replay"] { color: var(--amber); }
+.link-state.bad { color: var(--red); }
+#clk { color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
+.summary {
+  display: grid; grid-template-columns: minmax(0, 1.65fr) repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin-bottom: 10px;
+}
+.summary > * { min-width: 0; min-height: 91px; padding: 12px 14px; border-inline-end: 1px solid var(--line); }
+.summary > :last-child { border-inline-end: 0; }
+.summary dt { color: var(--muted); font-size: 12px; font-weight: 600; }
+.summary dd { margin: 2px 0 0; }
+.summary b {
+  display: block; font: 650 clamp(16px, 2vw, 24px)/1.25 var(--mono); color: var(--text); overflow-wrap: anywhere;
+}
+.summary #sum-tps, .summary #cs-model { color: var(--hud); }
+.summary small { color: var(--muted); display: block; font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
+.status-line { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; min-height: 27px; margin-bottom: 10px; }
+#action-status { color: var(--muted); }
+#action-status.bad { color: var(--red); }
+.alerts { color: var(--muted); margin-bottom: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.alerts summary { padding: 7px 11px; cursor: pointer; }
+.alerts summary:hover { color: var(--text); }
+.alerts-content { display: flex; padding: 0 8px 8px; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+.ann { min-width: 0; flex-basis: unset; order: 0; }
+.light { background: var(--input); border-color: var(--line); color: var(--muted); text-shadow: none !important; padding: 4px 3px; }
+.light:not(.info, .l1, .l2) { opacity: .72; }
+.master { width: auto; font: 600 12px/1.3 var(--sans); letter-spacing: 0; padding: 4px 7px; color: var(--muted); background: var(--input); border-color: var(--line); }
+.masters { padding: 0; }
+
+.panel-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+.panel-grid > * { grid-column: span 4; min-height: 310px; }
+.mfd { padding: 14px; background: var(--surface); box-shadow: none; border-radius: 10px; }
+.mfd-h {
+  align-items: center; color: var(--text); font: 650 14px/1.4 var(--sans); letter-spacing: 0;
+  flex-wrap: wrap; border-color: var(--line); margin-bottom: 9px; padding-bottom: 9px; text-shadow: none;
+}
+.mfd-h i { flex: 1; text-align: right; }
+.mfd-h > h2 { font: inherit; margin: 0; }
+.panel-sub { color: var(--muted); font-weight: 400; font-size: 12px; margin: 0; }
+.panel-grid > [data-panel="hud"] { grid-column: span 8; grid-row: span 2; min-height: 490px; }
+.panel-grid > [data-panel="gpu"], .panel-grid > [data-panel="sys"] { min-height: 255px; }
+.panel-grid > [data-panel="radar"], .panel-grid > [data-panel="bench"] { min-height: 350px; }
+.panel-grid > [data-panel="log"] { grid-column: span 6; min-height: 295px; }
+.panel-grid > [data-panel="payload"], .panel-grid > [data-panel="stores"] { grid-column: span 3; }
+.panel-grid > [data-panel="radar"] { grid-column: span 6; }
+.panel-grid > [data-panel="bench"] { grid-column: span 6; }
+.panel-grid .rows { max-height: 250px; }
+.hud-box {
+  display: flex; flex-direction: column; border-radius: 10px; background: var(--canvas);
+  box-shadow: none; isolation: isolate;
+}
+.hud-box::after { display: none; }
+.hud-head { position: relative; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 12px 15px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.hud-head h2 { font-size: 14px; margin: 0; }
+.hud-surface {
+  position: relative; flex: 1; min-height: 0;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 34px 34px;
+}
+.hud-surface::before {
+  content: ""; pointer-events: none; position: absolute; inset: 0;
+  background: radial-gradient(ellipse at 50% 48%, transparent, var(--canvas) 85%);
+}
+canvas.dials { height: 99px; }
+#radar { min-height: 260px; }
+.tf { gap: 8px; }
+.tf select, .tf input[type=number], .tf textarea, #tf-out, .log-filter input, .log-filter select {
+  background: var(--input); border: 1px solid var(--line-strong); color: var(--text); border-radius: 4px;
+}
+.tf select, .tf input[type=number], .tf textarea, .log-filter input, .log-filter select { padding: 4px 6px; }
+.tf textarea { height: 68px; min-height: 50px; resize: vertical; }
+.tf #tf-out { min-height: 64px; max-height: 260px; }
+.tf .btn.go { color: var(--bg); }
+.tf .btn.go:hover:not(:disabled) { background: var(--hud); filter: brightness(1.15); }
+.btn, .osb button { background: var(--input); min-height: 26px; }
+.osb button.on, .btn:hover:not(:disabled) { background: var(--surface-raised); box-shadow: none; }
+.stat b { font: 650 14px var(--mono); }
+.row { border-color: var(--line); }
+.row .k { white-space: normal; }
+.row .v { min-width: 0; }
+.log-filter { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 6px; font-size: 12px; }
+.log-filter input { min-width: 8ch; flex: 1; }
+.log-wrap { max-height: 350px; }
+th, td { padding: 4px 5px; border-color: var(--line); }
+th:nth-child(3), .log-model { text-align: left; }
+.log-model { max-width: 145px; overflow: hidden; text-overflow: ellipsis; }
+#log .empty { text-align: center; white-space: normal; }
+.btn[aria-pressed="true"] { border-color: var(--hud); color: var(--hud); }
+body[data-layout="cockpit"] [data-panel="gpu"] .rows,
+body[data-layout="cockpit"] [data-panel="sys"] .rows { max-height: 112px; }
+@media (max-width: 1050px) {
+  body[data-layout="cockpit"] [data-panel="gpu"] .rows,
+  body[data-layout="cockpit"] [data-panel="sys"] .rows { max-height: 230px; }
+}
+th { background: var(--surface-raised); }
+.toggles { min-width: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+
+body[data-layout="operations"] {
+  color-scheme: light;
+  --bg: #eef3f7; --surface: #ffffff; --surface-raised: #edf3f8; --input: #f5f8fb; --line: #d8e2eb; --line-strong: #b5c7d8;
+  --hud: #0c5087; --hud-dim: #3d6d9a; --glow: rgba(20, 64, 110, .18); --cyan: #006576; --amber: #845000; --red: #aa263b;
+  --magenta: #833f85; --text: #182532; --muted: #4e6375; --faint: #5f7385; --canvas: #edf3f8;
+}
+body[data-layout="bench"] {
+  --bg: #17130f; --surface: #211b16; --surface-raised: #30251b; --input: #18130e; --line: #3c3026; --line-strong: #66503e;
+  --hud: #ffd099; --hud-dim: #bb8e60; --glow: rgba(255, 189, 124, .24); --cyan: #95d6e2;
+  --amber: #ffbe65; --red: #ff9a8b; --magenta: #e7a6cb; --text: #f4e5d7; --muted: #c5b19f; --faint: #a69584; --canvas: #1d1711;
+}
+body[data-layout="compact"] {
+  --bg: #11131a; --surface: #171a24; --surface-raised: #202433; --input: #13161f; --line: #30364b; --line-strong: #454c67;
+  --hud: #c7beff; --hud-dim: #a097d9; --glow: transparent; --cyan: #90ccfa; --amber: #f1c385; --red: #f9a2af;
+  --magenta: #e3a6e9; --text: #e4e7f2; --muted: #b1b7cb; --faint: #9a9fbc; --canvas: #151823;
+}
+body[data-layout="operations"] .panel-grid > [data-panel="log"] { grid-column: span 6; }
+body[data-layout="operations"] .panel-grid > [data-panel="payload"],
+body[data-layout="operations"] .panel-grid > [data-panel="stores"],
+body[data-layout="operations"] .panel-grid > [data-panel="bench"] { grid-column: span 4; }
+body[data-layout="operations"] .panel-grid > [data-panel="hud"] { grid-column: span 4; grid-row: auto; min-height: 355px; }
+body[data-layout="bench"] .panel-grid > [data-panel="bench"] { grid-column: span 7; grid-row: span 2; }
+body[data-layout="bench"] .panel-grid > [data-panel="radar"],
+body[data-layout="bench"] .panel-grid > [data-panel="log"] { grid-column: span 5; }
+body[data-layout="bench"] .panel-grid > [data-panel="hud"] { grid-column: span 4; grid-row: auto; min-height: 355px; }
+@media (min-width: 1051px) {
+  body[data-layout="bench"]:is([data-mode="demo"], [data-mode="replay"]) .panel-grid > [data-panel="bench"] { grid-column: span 5; grid-row: auto; }
+  body[data-layout="bench"]:is([data-mode="demo"], [data-mode="replay"]) .panel-grid > [data-panel="radar"] { grid-column: span 7; }
+  body[data-layout="bench"]:is([data-mode="demo"], [data-mode="replay"]) .panel-grid > [data-panel="log"] { grid-column: span 8; }
+}
+body[data-layout="bench"] .tf textarea { height: 115px; }
+body[data-layout="bench"] .tf #tf-out { max-height: 330px; min-height: 180px; }
+body[data-layout="bench"] .stats { gap: 8px; }
+body:is([data-mode="demo"], [data-mode="replay"]) .stats { margin-top: 8px; }
+body[data-layout="bench"] .stat { padding: 7px; }
+body[data-layout="compact"] .workspace { padding-top: 14px; }
+body[data-layout="compact"] .panel-grid { gap: 8px; }
+body[data-layout="compact"] .panel-grid .mfd { padding: 9px; border-radius: 6px; }
+body[data-layout="compact"] .panel-grid > * { grid-column: span 4; min-height: 220px; }
+body[data-layout="compact"] .panel-grid > [data-panel="log"],
+body[data-layout="compact"] .panel-grid > [data-panel="radar"] { grid-column: span 6; }
+body[data-layout="compact"] .panel-grid > [data-panel="hud"] { grid-column: span 8; grid-row: auto; min-height: 390px; }
+body[data-layout="compact"] .panel-grid .dials { display: none; }
+body[data-layout="compact"] .summary > * { min-height: 70px; padding: 8px 10px; }
+
+dialog {
+  color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px;
+  width: min(calc(100% - 24px), 800px); max-height: min(86dvh, 740px); padding: 0; box-shadow: 0 20px 64px #0006;
+}
+dialog::backdrop { background: #03090dc0; }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px; gap: 10px; border-bottom: 1px solid var(--line); }
+.dialog-head h2 { margin: 0; font-size: 18px; }
+.dialog-head form { margin: 0; }
+#phone-modal { width: min(calc(100% - 24px), 450px); }
+#phone-body { padding: 10px 16px 18px; }
+#phone-body p { overflow-wrap: anywhere; }
+#phone-body .url { color: var(--hud); font-family: var(--mono); }
+#phone-body .m { color: var(--muted); font-size: 13px; }
+.guide-layout { display: grid; grid-template-columns: minmax(170px, .7fr) minmax(0, 1.3fr); }
+.guide-nav { display: grid; align-content: start; gap: 4px; border-inline-end: 1px solid var(--line); padding: 10px; }
+.guide-nav button { text-align: start; min-height: 38px; justify-content: flex-start; background: transparent; border-color: transparent; }
+.guide-nav button[aria-pressed="true"] { background: var(--surface-raised); border-color: var(--line-strong); color: var(--hud); }
+.guide-content { padding: 12px 18px 20px; overflow-wrap: anywhere; }
+.guide-content h3 { margin: 0 0 6px; font-size: 19px; }
+.guide-content p { margin: 0 0 9px; color: var(--muted); }
+.guide-content ol { padding-inline-start: 22px; }
+.guide-content li + li { margin-top: 5px; }
+.guide-content pre { padding: 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--input); overflow: auto; white-space: pre-wrap; }
+.guide-content code { font-family: var(--mono); }
+.guide-links { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; }
+
+@media (max-width: 1050px) {
+  body .panel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body[data-layout] .panel-grid > * { grid-column: auto; min-height: 290px; }
+  body[data-layout] .panel-grid > [data-panel="hud"],
+  body[data-layout] .panel-grid > [data-panel="bench"],
+  body[data-layout="operations"] .panel-grid > [data-panel="radar"] { grid-column: span 2; grid-row: auto; }
+  body[data-layout] .panel-grid > [data-panel="hud"] { min-height: 420px; }
+}
+@media (max-width: 720px) {
+  .site-head-inner, .workspace { width: calc(100% - 24px); }
+  .site-head-inner { align-items: flex-start; flex-direction: column; padding-block: 10px; gap: 8px; }
+  .toolbar { justify-content: flex-start; }
+  .workspace { padding-top: 16px; }
+  .workspace-intro { align-items: flex-start; flex-direction: column; }
+  .actions { justify-content: flex-start; }
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary > * { min-height: 75px; border-bottom: 1px solid var(--line); }
+  .summary > :first-child { grid-column: span 2; border-inline-end: 0; min-height: 62px; }
+  .summary > :nth-child(3) { border-inline-end: 0; }
+  .summary > :nth-last-child(-n+2) { border-bottom: 0; }
+  body[data-layout] .panel-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  body[data-layout] .panel-grid > [data-panel] { grid-column: auto; grid-row: auto; }
+  body[data-layout] .panel-grid > [data-panel="hud"] { min-height: 360px; }
+  .mfd { padding: 10px; }
+  .ann { grid-template-columns: repeat(3, minmax(0, 1fr)); flex-basis: 100%; }
+  .guide-layout { grid-template-columns: 1fr; }
+  .guide-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); border-inline-end: 0; border-bottom: 1px solid var(--line); }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
 }
 </style>
 </head>
 <body>
 
-<header class="top">
-  <div class="box brand"><span class="logo">&#9670;</span><div><b>OLLAMA 座舱</b><small>本地大模型飞行仪表</small></div></div>
-  <div class="box callsign"><small>当前模型</small><b id="cs-model">&mdash;</b><span id="cs-sub">等待遥测…</span></div>
-  <div class="box ann" id="ann"></div>
-  <div class="box masters">
-    <button class="master caution" id="mc" title="主警戒：有黄色告警。点击确认（停止闪烁）"><span>主</span><span>警戒</span></button>
-    <button class="master warn" id="mw" title="主警告：有红色告警。点击确认（停止闪烁）"><span>主</span><span>警告</span></button>
+<header class="site-head">
+  <div class="site-head-inner">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6m-10-2v4m-2-2h4"/></svg></span>
+      <div><b>Ollama HUD</b><small data-text="tagline">Local inference telemetry</small></div>
+    </div>
+    <nav class="toolbar" data-label="preferences">
+      <label class="select-field"><span data-text="layout">Layout</span>
+        <select id="layout-select" class="control">
+          <option value="cockpit" data-text="cockpit">Cockpit</option>
+          <option value="operations" data-text="operations">Operations</option>
+          <option value="bench" data-text="bench">Bench Lab</option>
+          <option value="compact" data-text="compact">Compact</option>
+        </select>
+      </label>
+      <label class="select-field"><span class="sr-only" data-text="language">Language</span>
+        <select id="lang-select" class="control">
+          <option value="en" lang="en">English</option>
+          <option value="zh" lang="zh-CN">简体中文</option>
+        </select>
+      </label>
+      <button class="control" id="guide-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h13v16H7a2 2 0 0 1-2-2zm0 14a2 2 0 0 1 2-2h11M9 8h5m-5 4h5"/></svg><span data-text="guide">Guides</span></button>
+      <a class="control control-icon" href="https://github.com/FelixJiashengFu/ollama-hud" target="_blank" rel="noopener" data-title="source" data-label="source">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6m0-6-8 8m8 1v5H5V5h5"/></svg>
+      </a>
+    </nav>
   </div>
-  <div class="box pwr" title="CPU 封装功耗（RAPL）+ 显卡板卡功耗。不含主板、内存、硬盘、风扇和电源损耗。"><small>总功耗 CPU+GPU</small><b id="pwr-total">— W</b><span id="pwr-split">CPU — · GPU —</span></div>
-  <button class="box phone rec-btn" id="rec-btn" title="黑匣子录制：录制实时遥测并导出路径脱敏的回放 JSON（需 Rust 引擎）" hidden><b id="rec-label">录制</b><small id="rec-sub">黑匣子</small></button>
-  <button class="box phone" id="phone-btn" title="用手机扫码打开（手机和电脑连同一个 Wi-Fi）" hidden><b>手机</b><small>扫码查看</small></button>
-  <div class="box clock"><b id="clk">--:--:--</b><span id="link">链路 …</span></div>
-  <a class="box gh" href="https://github.com/FelixJiashengFu/ollama-hud" target="_blank" rel="noopener" title="在 GitHub 上收藏（Star）这个项目">
-    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-    <span><b>GitHub</b><small>&#9733; 收藏 <i id="gh-stars"></i></small></span>
-  </a>
 </header>
-
-<div class="modal" id="phone-modal" hidden>
-  <div class="modal-card">
-    <div class="mfd-h"><span>手机查看</span><span class="osb"><button id="phone-close">关闭</button></span></div>
-    <div id="phone-body"></div>
+<main class="workspace">
+  <div class="workspace-intro">
+    <div><h1 id="workspace-title">Flight deck</h1><p id="workspace-description">Monitor local model activity, hardware load, and context as requests run.</p></div>
+    <div class="actions">
+      <button class="control rec-btn" id="rec-btn" data-title="recordTip" hidden><span id="rec-label" data-text="record">Record</span><small id="rec-sub"></small></button>
+      <button class="control" id="rec-download" data-text="downloadRecording" hidden>Download recording</button>
+      <button class="control" id="phone-btn" data-title="phoneTip" data-text="phone" hidden>Phone access</button>
+    </div>
   </div>
-</div>
-
-<main class="deck">
-  <section class="mfd">
-    <div class="mfd-h"><span>引擎 · 显卡</span><i id="gpu-name"></i><span class="osb" id="gpu-sel" hidden></span></div>
-    <canvas class="dials" id="gpu-dials"></canvas>
+  <dl class="summary">
+    <div><dt data-text="currentModel">Current model</dt><dd><b id="cs-model">—</b><small id="cs-sub" data-text="waiting">Waiting for telemetry…</small></dd></div>
+    <div><dt data-text="decodeRate">Decode throughput</dt><dd><b id="sum-tps">—</b><small id="sum-phase">—</small></dd></div>
+    <div><dt data-text="gpuMemory">GPU memory</dt><dd><b id="sum-vram">—</b><small id="sum-gpu">—</small></dd></div>
+    <div><dt data-text="systemMemory">System memory</dt><dd><b id="sum-ram">—</b><small id="sum-cpu">—</small></dd></div>
+    <div data-title="powerTip"><dt data-text="powerReadings">Measured power</dt><dd><b id="pwr-total">—</b><small id="pwr-split">CPU — · GPU —</small></dd></div>
+  </dl>
+  <div class="status-line">
+    <span id="link" class="link-state" role="status" data-text="waiting">Waiting for telemetry…</span>
+    <span id="action-status" role="status"></span>
+    <time id="clk">--:--:--</time>
+  </div>
+  <details class="alerts" id="alerts">
+    <summary><span data-text="alerts">Telemetry alerts</span> <span id="alert-count"></span></summary>
+    <div class="alerts-content">
+      <div class="ann" id="ann"></div>
+      <div class="masters">
+        <button class="master caution" id="mc" data-text="ackCaution" data-title="ackCautionTip">Acknowledge cautions</button>
+        <button class="master warn" id="mw" data-text="ackWarning" data-title="ackWarningTip">Acknowledge warnings</button>
+      </div>
+    </div>
+  </details>
+  <div class="panel-grid" id="panels">
+  <section class="mfd" data-panel="gpu" aria-labelledby="gpu-heading">
+    <div class="mfd-h"><h2 id="gpu-heading" data-text="gpuPanel">Graphics processor</h2><i id="gpu-name"></i><span class="osb" id="gpu-sel" hidden></span></div>
+    <canvas aria-hidden="true" class="dials" id="gpu-dials"></canvas>
     <div class="rows" id="gpu-rows"></div>
   </section>
-  <section class="hud-box"><canvas id="hud"></canvas></section>
-  <section class="mfd">
-    <div class="mfd-h"><span>系统 · 处理器与内存</span><i id="cpu-name"></i></div>
-    <canvas class="dials" id="sys-dials"></canvas>
-    <canvas class="cores" id="cores"></canvas>
+  <section class="hud-box" data-panel="hud" aria-labelledby="hud-heading">
+    <div class="hud-head"><h2 id="hud-heading" data-text="flightDisplay">Flight display</h2><span class="panel-sub" data-text="flightDisplaySub">Context · throughput · GPU memory</span></div>
+    <div class="hud-surface"><canvas id="hud" aria-hidden="true"></canvas></div>
+  </section>
+  <section class="mfd" data-panel="sys" aria-labelledby="sys-heading">
+    <div class="mfd-h"><h2 id="sys-heading" data-text="sysPanel">CPU &amp; system memory</h2><i id="cpu-name"></i></div>
+    <canvas aria-hidden="true" class="dials" id="sys-dials"></canvas>
+    <canvas aria-hidden="true" class="cores" id="cores"></canvas>
     <div class="rows" id="sys-rows"></div>
   </section>
-</main>
-
-<section class="lower">
-  <section class="mfd">
-    <div class="mfd-h"><span>载荷 · 模型信息</span><i id="pl-digest"></i><span class="osb" id="pl-actions" hidden><button id="pl-unload" title="立即卸载驻留模型释放显存">卸载</button></span></div>
-    <div class="rows" id="payload"><div class="empty">尚无模型载入</div></div>
+  <section class="mfd" data-panel="payload" aria-labelledby="payload-heading">
+    <div class="mfd-h"><h2 id="payload-heading" data-text="payloadPanel">Model details</h2><i id="pl-digest"></i><span class="osb" id="pl-actions" hidden><button id="pl-unload" data-title="unloadTip" title="Unload the resident model and free its allocated memory." data-text="unload">Unload</button></span></div>
+    <div class="rows" id="payload"><div class="empty" data-text="noModel">No resident model</div></div>
   </section>
-  <section class="mfd">
-    <div class="mfd-h"><span>挂载 · 层与缓存分配</span><i id="sms-sub"></i></div>
-    <canvas class="layers" id="layers"></canvas>
-    <div class="rows" id="sms"><div class="empty">等待模型载入</div></div>
+  <section class="mfd" data-panel="stores" aria-labelledby="stores-heading">
+    <div class="mfd-h"><h2 id="stores-heading" data-text="storesPanel">Layer &amp; cache allocation</h2><i id="sms-sub"></i></div>
+    <canvas aria-hidden="true" class="layers" id="layers"></canvas>
+    <div class="rows" id="sms"><div class="empty" data-text="waitingModel">Waiting for a resident model</div></div>
   </section>
-  <section class="mfd">
-    <div class="mfd-h"><span>雷达 · 遥测曲线</span>
-      <span class="osb" id="radar-osb"><button data-w="60">1分</button><button data-w="300" class="on">5分</button><button data-w="600">10分</button></span>
+  <section class="mfd" data-panel="radar" aria-labelledby="radar-heading">
+    <div class="mfd-h"><h2 id="radar-heading" data-text="radarPanel">Telemetry trends</h2>
+      <span class="osb" id="radar-osb"><button data-w="60" aria-pressed="false" data-text="oneMin">1 min</button><button data-w="300" aria-pressed="true" class="on" data-text="fiveMin">5 min</button><button data-w="600" aria-pressed="false" data-text="tenMin">10 min</button></span>
     </div>
-    <canvas id="radar"></canvas>
+    <canvas id="radar" role="img" data-label="trendChart"></canvas>
   </section>
-  <section class="mfd">
-    <div class="mfd-h"><span>试飞 · 基准测试</span></div>
+  <section class="mfd" data-panel="bench" aria-labelledby="bench-heading">
+    <div class="mfd-h"><h2 id="bench-heading" data-text="benchmarkPanel">Test Flight</h2></div>
     <div class="tf">
+      <div class="note demo-note" id="demo-note" hidden></div>
       <div class="tf-row">
-        <select id="tf-model" title="模型"></select>
-        <button class="btn" data-preset="sprint" title="一句话短答">短答</button>
-        <button class="btn" data-preset="cruise" title="中等长度生成，测解码速度">巡航</button>
-        <button class="btn" data-preset="prefill" title="约 1500 token 的长输入，测预填充速度">长输入</button>
-        <button class="btn" data-preset="code" title="写一段代码">代码</button>
+        <select id="tf-model" data-title="modelPicker" title="Installed model" data-label="modelPicker"></select><button class="btn" id="tf-refresh" data-text="refreshModels" data-title="refreshModelsTip">Refresh</button>
+        <button class="btn" data-preset="sprint" data-title="sprintTip" title="Answer a question in one sentence." data-text="sprint">Sprint</button>
+        <button class="btn" data-preset="cruise" data-title="cruiseTip" title="Generate a medium-length response to measure throughput." data-text="cruise">Cruise</button>
+        <button class="btn" data-preset="prefill" data-title="prefillTip" title="Process a longer prompt to exercise prefill." data-text="prefill">Long input</button>
+        <button class="btn" data-preset="code" data-title="codeTip" title="Generate a small Python function with tests." data-text="code">Code</button>
       </div>
-      <textarea id="tf-prompt" spellcheck="false"></textarea>
+      <textarea id="tf-prompt" spellcheck="false" data-label="benchmarkPrompt"></textarea>
       <div class="tf-row">
-        <label>思考 <select id="tf-think"><option value="off">关</option><option value="on">开</option><option value="auto">默认</option></select></label>
-        <label>最多 <input id="tf-max" type="number" min="1" max="8192" value="256"> 字</label>
-        <label>上下文 <select id="tf-ctx"><option value="">默认</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
-        <label title="先把模型卸载，再测从磁盘加载的时间"><input id="tf-cold" type="checkbox"> 冷启动</label>
+        <label><span data-text="thinking">Thinking</span> <select id="tf-think"><option value="off" data-text="off">Off</option><option value="on" data-text="on">On</option><option value="auto" data-text="default">Default</option><option value="low" data-text="levelLow">Low</option><option value="medium" data-text="levelMedium">Medium</option><option value="high" data-text="levelHigh">High</option></select></label>
+        <label><span data-text="max">Max output</span> <input id="tf-max" type="number" min="1" max="8192" value="256" required> <span data-text="tokens">tokens</span></label>
+        <label><span data-text="context">Context</span> <select id="tf-ctx"><option value="" data-text="default">Default</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
+        <label data-title="coldTip" title="Unload the model before measuring the next request."><input id="tf-cold" type="checkbox"> <span data-text="cold">Cold start</span></label>
       </div>
       <div class="tf-row">
-        <button class="btn go" id="tf-go">起飞 &#9654;</button>
-        <button class="btn abort" id="tf-abort" disabled>中止 &#9632;</button>
-        <span id="tf-status">就绪</span>
+        <button class="btn go" id="tf-go" data-text="run">Run ▶</button>
+        <button class="btn abort" id="tf-abort" disabled data-text="abort">Abort ■</button>
+        <span id="tf-status" role="status" data-text="ready">Ready</span>
       </div>
-      <div id="tf-out"></div>
+      <div id="tf-out" tabindex="0" data-label="modelOutput"></div>
       <div class="stats">
-        <div class="stat"><small>首字延迟</small><b id="st-ttft">&mdash;</b></div>
-        <div class="stat"><small>预填速度 tok/s</small><b id="st-pp">&mdash;</b></div>
-        <div class="stat"><small>解码速度 tok/s</small><b id="st-tg">&mdash;</b></div>
-        <div class="stat"><small>加载耗时</small><b id="st-load">&mdash;</b></div>
-        <div class="stat"><small>输入 / 输出</small><b id="st-tok">&mdash;</b></div>
-        <div class="stat"><small>完整耗时</small><b id="st-total">&mdash;</b></div>
-        <div class="stat"><small>能耗 CPU+GPU</small><b id="st-energy">&mdash;</b></div>
-        <div class="stat"><small>能效 tok/焦耳</small><b id="st-eff">&mdash;</b></div>
+        <div class="stat"><small data-text="ttft">Time to first token</small><b id="st-ttft">&mdash;</b></div>
+        <div class="stat"><small data-text="prefillRate">Prefill (tok/s)</small><b id="st-pp">&mdash;</b></div>
+        <div class="stat"><small data-text="decodeThroughput">Decode (tok/s)</small><b id="st-tg">&mdash;</b></div>
+        <div class="stat"><small data-text="loadTime">Load time</small><b id="st-load">&mdash;</b></div>
+        <div class="stat"><small data-text="inputOutput">Input / output tokens</small><b id="st-tok">&mdash;</b></div>
+        <div class="stat"><small data-text="totalTime">Total time</small><b id="st-total">&mdash;</b></div>
+        <div class="stat"><small data-text="energy">Measured energy</small><b id="st-energy">&mdash;</b></div>
+        <div class="stat"><small data-text="efficiency">Efficiency (tok/J)</small><b id="st-eff">&mdash;</b></div>
       </div>
     </div>
   </section>
-  <section class="mfd">
-    <div class="mfd-h"><span>飞行记录</span><i>试飞 = 精确 · 外部 = 其他程序/终端</i>
-      <span class="osb" style="margin-left:8px"><button id="log-csv" title="导出 CSV">导出</button><button id="log-clear" title="清空试飞记录">清空</button></span>
+  <section class="mfd" data-panel="log" aria-labelledby="log-heading">
+    <div class="mfd-h"><h2 id="log-heading" data-text="flightLog">Flight log</h2><i data-text="logDetail">Benchmarks and external requests</i>
+      <span class="osb" style="margin-left:8px"><button id="log-csv" data-title="exportTip" title="Export the current selection as CSV." data-text="export">Export</button><button id="log-clear" data-title="clearTip" title="Clear benchmark records." data-text="clear">Clear</button></span>
     </div>
-    <div class="log-wrap"><table>
-      <thead><tr><th>时间</th><th>来源</th><th>输入</th><th>输出</th><th>首字</th><th>预填</th><th>解码</th><th>总耗时</th><th>加载</th><th>能耗</th><th>能效</th><th>状态</th></tr></thead>
+    <div class="log-filter">
+      <input type="search" id="log-search" data-label="logSearch" data-placeholder="logSearch" placeholder="Search by model">
+      <select id="log-source" data-label="logSource"><option value="" data-text="allSources">All sources</option><option value="test" data-text="testRequests">Benchmarks</option><option value="runner" data-text="externalRequests">External requests</option></select>
+    </div>
+    <div class="log-wrap" tabindex="0" data-label="flightLog"><table>
+      <thead><tr><th data-text="time">Time</th><th data-text="sourceColumn">Source</th><th data-text="modelColumn">Model</th><th data-text="input">In</th><th data-text="output">Out</th><th data-text="ttftShort">TTFT</th><th data-text="prefillShort">Prefill</th><th data-text="decodeShort">Decode</th><th data-text="totalShort">Total</th><th data-text="loadShort">Load</th><th data-text="energyShort">Energy</th><th data-text="effShort">Eff.</th><th data-text="status">Status</th></tr></thead>
       <tbody id="log"></tbody>
     </table></div>
   </section>
-</section>
+  </div>
+</main>
+<dialog id="phone-modal" aria-labelledby="phone-heading">
+  <div class="dialog-head"><h2 id="phone-heading" data-text="phone">Phone access</h2><form method="dialog"><button class="control" data-text="close">Close</button></form></div>
+  <div id="phone-body"></div>
+</dialog>
+<dialog id="guide-modal" aria-labelledby="guide-heading">
+  <div class="dialog-head"><h2 id="guide-heading" data-text="guide">Guides</h2><form method="dialog"><button class="control" data-text="close">Close</button></form></div>
+  <div class="guide-layout"><div class="guide-nav" id="guide-nav" data-label="guideTopics"></div><article class="guide-content" id="guide-content"></article></div>
+</dialog>
+<script src="./guides.js"></script>
 
 <script>
 'use strict';
 const $ = (s) => document.querySelector(s);
+const STRINGS = {
+  downloadRecording: ["Download recording", "下载录制文件"],
+  levelLow: ['Low', '低'],
+  levelMedium: ['Medium', '中'],
+  levelHigh: ['High', '高'],
+  tagline: ["Local inference telemetry", "本地推理遥测"],
+  preferences: ["Display preferences", "显示设置"],
+  layout: ["Layout", "布局"],
+  language: ["Language", "语言"],
+  cockpit: ["Cockpit", "驾驶舱"],
+  operations: ["Operations", "运行总览"],
+  bench: ["Bench Lab", "基准实验室"],
+  compact: ["Compact", "紧凑模式"],
+  guide: ["Guides", "使用指南"],
+  guideTopics: ["Guide topics", "指南主题"],
+  source: ["Ollama HUD on GitHub", "在 GitHub 查看 Ollama HUD"],
+  record: ["Record", "录制"],
+  recordTip: ["Record live telemetry; stop to download the replay JSON.", "录制实时遥测；停止后下载回放 JSON。"],
+  phone: ["Phone access", "手机访问"],
+  phoneTip: ["Connect a phone on the local network.", "连接同一局域网内的手机。"],
+  close: ["Close", "关闭"],
+  currentModel: ["Current model", "当前模型"],
+  waiting: ["Waiting for telemetry…", "等待遥测…"],
+  decodeRate: ["Decode throughput", "解码吞吐"],
+  gpuMemory: ["GPU memory", "显存"],
+  systemMemory: ["System memory", "系统内存"],
+  powerReadings: ["Measured power", "实测功耗"],
+  powerTip: ["Sum of available CPU package and GPU sensor readings. Check the individual readings for coverage.", "可用的 CPU 封装功耗与 GPU 功耗之和。请查看分项读数以确认覆盖范围。"],
+  alerts: ["Telemetry alerts", "遥测告警"],
+  ackCaution: ["Acknowledge cautions", "确认注意"],
+  ackWarning: ["Acknowledge warnings", "确认警告"],
+  ackCautionTip: ["Stop flashing for the current set of cautions.", "停止当前注意级告警的闪烁。"],
+  ackWarningTip: ["Stop flashing for the current set of warnings.", "停止当前警告级告警的闪烁。"],
+  flightDisplay: ["Flight display", "飞行仪表"],
+  flightDisplaySub: ["Context · throughput · GPU memory", "上下文 · 吞吐 · 显存"],
+  modelPicker: ["Installed model", "已安装模型"],
+  refreshModels: ["Refresh", "刷新"],
+  refreshModelsTip: ["Refresh the installed model list.", "更新已安装模型列表。"],
+  benchmarkPrompt: ["Benchmark prompt", "基准测试提示词"],
+  modelOutput: ["Model output", "模型输出"],
+  logSearch: ["Search by model", "按模型搜索"],
+  logSource: ["Request source", "请求来源"],
+  allSources: ["All sources", "所有来源"],
+  testRequests: ["Benchmarks", "基准测试"],
+  externalRequests: ["External requests", "外部请求"],
+  flightLog: ["Flight log", "飞行记录"],
+  trendChart: ["Time series for throughput, utilization, memory, power, hard faults, and temperature", "解码吞吐、利用率、内存、功耗、硬缺页和温度的时间序列"],
+  gpuPanel: ["Graphics processor", "图形处理器"],
+  sysPanel: ["CPU & system memory", "CPU 与系统内存"],
+  payloadPanel: ["Model details", "模型详情"],
+  unload: ["Unload", "卸载"],
+  unloadTip: ["Unload the resident model and free its allocated memory.", "卸载驻留模型并释放其占用的内存。"],
+  noModel: ["No resident model", "无驻留模型"],
+  storesPanel: ["Layer & cache allocation", "模型层与缓存分配"],
+  waitingModel: ["Waiting for a resident model", "等待模型载入"],
+  radarPanel: ["Telemetry trends", "遥测趋势"],
+  oneMin: ["1 min", "1 分钟"],
+  fiveMin: ["5 min", "5 分钟"],
+  tenMin: ["10 min", "10 分钟"],
+  benchmarkPanel: ["Test Flight", "试飞基准测试"],
+  sprintTip: ["Answer a question in one sentence.", "用一句话回答。"],
+  sprint: ["Sprint", "短答"],
+  cruiseTip: ["Generate a medium-length response to measure throughput.", "生成中等长度的回答，测量解码吞吐。"],
+  cruise: ["Cruise", "中等输出"],
+  prefillTip: ["Process a longer prompt to exercise prefill.", "处理较长的提示词，观察预填充吞吐。"],
+  prefill: ["Long input", "长输入"],
+  codeTip: ["Generate a small Python function with tests.", "生成带测试的简短 Python 函数。"],
+  code: ["Code", "代码"],
+  thinking: ["Thinking", "思考"],
+  off: ["Off", "关"],
+  on: ["On", "开"],
+  default: ["Default", "默认"],
+  max: ["Max output", "输出上限"],
+  tokens: ["tokens", "token"],
+  context: ["Context", "上下文"],
+  coldTip: ["Unload the model before measuring the next request.", "测量前先卸载模型。"],
+  cold: ["Cold start", "冷启动"],
+  run: ["Run ▶", "开始 ▶"],
+  abort: ["Abort ■", "中止 ■"],
+  ready: ["Ready", "就绪"],
+  ttft: ["Time to first token", "首 token 延迟"],
+  prefillRate: ["Prefill (tok/s)", "预填充（tok/s）"],
+  decodeThroughput: ["Decode (tok/s)", "解码（tok/s）"],
+  loadTime: ["Load time", "加载耗时"],
+  inputOutput: ["Input / output tokens", "输入 / 输出 token"],
+  totalTime: ["Total time", "总耗时"],
+  energy: ["Measured energy", "实测能耗"],
+  efficiency: ["Efficiency (tok/J)", "能效（tok/J）"],
+  logDetail: ["Benchmarks and external requests", "基准测试与外部请求"],
+  export: ["Export", "导出"],
+  exportTip: ["Export the current selection as CSV.", "将当前筛选结果导出为 CSV。"],
+  clear: ["Clear", "清空"],
+  clearTip: ["Clear benchmark records.", "清空基准测试记录。"],
+  time: ["Time", "时间"],
+  sourceColumn: ["Source", "来源"],
+  modelColumn: ["Model", "模型"],
+  input: ["In", "输入"],
+  output: ["Out", "输出"],
+  ttftShort: ["TTFT", "首 token"],
+  prefillShort: ["Prefill", "预填"],
+  decodeShort: ["Decode", "解码"],
+  totalShort: ["Total", "总耗时"],
+  loadShort: ["Load", "加载"],
+  energyShort: ["Energy", "能耗"],
+  effShort: ["Eff.", "能效"],
+  status: ["Status", "状态"],
+  parameters: ["Parameters", "参数量"],
+  architecture: ["Architecture", "模型架构"],
+  quantization: ["Quantization", "量化格式"],
+  diskSize: ["On disk", "磁盘大小"],
+  retained: ["Resident size: {0}", "驻留大小：{0}"],
+};
 const C = {
   hud: '#5dffa8', dim: '#2f9a68', faint: '#1d4a36', cyan: '#59e3ff', amber: '#ffb627', red: '#ff4d4d',
   magenta: '#ff7ad9', text: '#c9f7df', muted: '#6fa58b', bg: '#010403', glow: 'rgba(93,255,168,0.55)',
 };
+const LAYOUTS = {
+  cockpit: {
+    title: ['Flight deck', '飞行仪表台'],
+    description: ['Monitor local model activity, hardware load, and context as requests run.', '实时查看本地模型活动、硬件负载与上下文。'],
+    panels: ['hud', 'gpu', 'sys', 'radar', 'bench', 'log', 'payload', 'stores'],
+  },
+  operations: {
+    title: ['Operations overview', '运行总览'],
+    description: ['Follow telemetry trends and recent requests, then inspect the hardware and model behind them.', '先查看遥测趋势与近期请求，再检查相关硬件和模型。'],
+    panels: ['radar', 'log', 'gpu', 'sys', 'hud', 'payload', 'stores', 'bench'],
+  },
+  bench: {
+    title: ['Benchmark lab', '基准实验室'],
+    description: ['Compare model runs with the benchmark controls, telemetry trends, and flight log side by side.', '并排查看测试控制、遥测趋势与飞行记录，比较模型的运行表现。'],
+    panels: ['bench', 'radar', 'log', 'hud', 'gpu', 'sys', 'payload', 'stores'],
+  },
+  compact: {
+    title: ['Compact monitoring', '紧凑监控'],
+    description: ['Keep sensor values and allocation details visible with fewer animated gauges.', '减少动态表盘，集中查看传感器读数与资源分配。'],
+    panels: ['gpu', 'sys', 'payload', 'stores', 'hud', 'radar', 'log', 'bench'],
+  },
+};
+
+function savedPreference(key) {
+  try { return localStorage.getItem('ollamaHud.' + key); } catch { return null; }
+}
+
+function savePreference(key, value) {
+  try { localStorage.setItem('ollamaHud.' + key, value); } catch { /* storage disabled */ }
+}
+
+const savedLanguage = savedPreference('language');
+let lang = ['en', 'zh'].includes(savedLanguage) ? savedLanguage : /^zh(?:-|$)/i.test(navigator.language) ? 'zh' : 'en';
+let layout = 'cockpit';
+let guideId;
+
+function locale() { return lang === 'zh' ? 'zh-CN' : 'en'; }
+function tr(en, zh, ...values) {
+  const message = lang === 'zh' ? zh : en;
+  return values.length ? message.replace(/\{(\d+)\}/g, (_, index) => values[index] ?? '—') : message;
+}
+function label(key, ...values) { return tr(...STRINGS[key], ...values); }
+
+function renderLayoutDescription() {
+  $('#workspace-title').textContent = tr(...LAYOUTS[layout].title);
+  $('#workspace-description').textContent = tr(...LAYOUTS[layout].description);
+}
+
+function setLayout(value) {
+  layout = Object.hasOwn(LAYOUTS, value) ? value : 'cockpit';
+  $('#layout-select').value = layout;
+  document.body.dataset.layout = layout;
+  const panels = $('#panels');
+  for (const id of LAYOUTS[layout].panels) panels.append(panels.querySelector(`[data-panel="${id}"]`));
+  const style = getComputedStyle(document.body);
+  for (const [key, css] of Object.entries({hud: 'hud', dim: 'hud-dim', faint: 'faint', cyan: 'cyan', amber: 'amber', red: 'red', magenta: 'magenta', text: 'text', muted: 'muted', bg: 'canvas', glow: 'glow', line: 'line'})) {
+    C[key] = style.getPropertyValue('--' + css).trim();
+  }
+  renderLayoutDescription();
+}
+
+function applyLanguage(value) {
+  lang = value === 'zh' ? 'zh' : 'en';
+  $('#lang-select').value = lang;
+  document.documentElement.lang = locale();
+  const attrs = { text: 'textContent', title: 'title', label: 'aria-label', placeholder: 'placeholder' };
+  for (const [field, attr] of Object.entries(attrs)) {
+    document.querySelectorAll('[data-' + field + ']').forEach((el) => {
+      const text = label(el.dataset[field]);
+      if (field === 'text') el.textContent = text;
+      else el.setAttribute(attr, text);
+    });
+  }
+  renderLayoutDescription();
+  renderAlerts();
+  renderStatus();
+  renderActionStatus();
+  renderMode();
+  if (activePreset) applyPreset(activePreset, false);
+  if (!modelsAvailable && !$('#tf-model').value) renderModelPlaceholder();
+  if ($('#guide-modal').open) renderGuide();
+  if ($('#phone-modal').open) renderPhone();
+  setStats(statsRecord);
+  updateClock();
+  payloadKey = smsKey = logKey = null;
+  if (snap) onSnap(snap);
+  else { renderLink(); updateLog(); }
+}
+
+function renderGuide() {
+  const guides = window.HUD_GUIDES?.[lang] ?? [];
+  const nav = $('#guide-nav'), content = $('#guide-content');
+  const card = guides.find(({ id }) => id === guideId) ?? guides[0];
+  if (!card) {
+    nav.replaceChildren();
+    content.textContent = tr('Guides could not be loaded.', '无法加载使用指南。');
+    return;
+  }
+  guideId = card.id;
+  nav.innerHTML = guides.map(({ id, title }) =>
+    `<button class="control" data-guide="${esc(id)}" aria-controls="guide-content" aria-pressed="${id === guideId}">${esc(title)}</button>`).join('');
+  content.innerHTML = `<h3>${esc(card.title)}</h3><p>${esc(card.description)}</p>
+    <ol>${card.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>
+    ${card.command ? `<pre><code>${esc(card.command)}</code></pre>` : ''}
+    <div class="guide-links">${card.links.map(({ label, url }) =>
+      `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)} ↗</a>`).join('')}</div>`;
+}
+
+$('#layout-select').onchange = ({ target }) => { setLayout(target.value); savePreference('layout', layout); };
+$('#lang-select').onchange = ({ target }) => { applyLanguage(target.value); savePreference('language', lang); };
+$('#guide-btn').onclick = () => { renderGuide(); $('#guide-modal').showModal(); };
+$('#guide-nav').onclick = (event) => {
+  const button = event.target.closest('button[data-guide]');
+  if (!button) return;
+  guideId = button.dataset.guide;
+  renderGuide();
+  $('#guide-nav button[aria-pressed="true"]').focus();
+};
+
 const MONO = '"Cascadia Mono","Cascadia Code",Consolas,"Microsoft YaHei UI",monospace';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -369,20 +809,20 @@ const fGiB = (b, d = 2) => b == null ? '—' : (b / GiB).toFixed(d) + ' GiB';
 const fBytes = (b) => b == null ? '—' : b >= GiB ? (b / GiB).toFixed(2) + ' GiB' : (b / MiB).toFixed(0) + ' MiB';
 const fMiB = (m) => m == null ? '—' : m >= 1024 ? (m / 1024).toFixed(2) + ' GiB' : m.toFixed(0) + ' MiB';
 const fM = (m) => m == null ? '—' : m >= 1024 ? (m / 1024).toFixed(2) + 'G' : m.toFixed(0) + 'M';
-const fRate = (bps) => bps == null ? '—' : bps >= 1e9 ? (bps / 1e9).toFixed(2) + ' GB/秒' : (bps / 1e6).toFixed(1) + ' MB/秒';
-const fNum = (n) => n == null ? '—' : Number(n).toLocaleString('en-US');
-const fSec = (s) => s == null || !isFinite(s) ? '—' : s >= 60 ? `${Math.floor(s / 60)}分${String(Math.round(s % 60)).padStart(2, '0')}秒` : s.toFixed(s < 10 ? 2 : 1) + '秒';
+const fRate = (bps) => bps == null ? '—' : bps >= 1e9 ? (bps / 1e9).toFixed(2) + tr(" GB/s", " GB/秒") : (bps / 1e6).toFixed(1) + tr(" MB/s", " MB/秒");
+const fNum = (n) => n == null || !Number.isFinite(Number(n)) ? '—' : Number(n).toLocaleString(locale());
+const fSec = (s) => s == null || !isFinite(s) ? '—' : s >= 60 ? tr("{0}m {1}s", "{0}分{1}秒", Math.floor(s / 60), String(Math.round(s % 60)).padStart(2, '0')) : s.toFixed(s < 10 ? 2 : 1) + tr("s", "秒");
 const fTps = (v) => v == null || !isFinite(v) ? '—' : v.toFixed(v >= 100 ? 0 : 1);
 const fJ = (j) => j == null || !isFinite(j) ? '—' : j >= 1000 ? (j / 1000).toFixed(2) + ' kJ' : j.toFixed(0) + ' J';
 const fEff = (v) => v == null || !isFinite(v) ? '—' : v >= 1 ? v.toFixed(2) : v.toFixed(3);
 const fW = (w) => w == null || !isFinite(w) ? '—' : w.toFixed(w >= 100 ? 0 : 1) + ' W';
-const fClock = (s) => s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const fTime = (t) => new Date(t).toLocaleTimeString('en-GB', { hour12: false });
+const fClock = (s) => !Number.isFinite(s) || s < 0 ? '—' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const fTime = (t) => t == null || !Number.isFinite(new Date(t).valueOf()) ? '—' : new Date(t).toLocaleTimeString(locale(), { hourCycle: 'h23' });
 const parseTime = (s) => s ? Date.parse(String(s).replace(/(\.\d{3})\d+/, '$1')) : NaN;
 const lvlOf = (v, amber, red) => v == null ? 0 : v >= red ? 2 : v >= amber ? 1 : 0;
 const normPath = (p) => (p || '').toLowerCase().replace(/\//g, '\\');
 const isGpuDev = (dev) => /^(CUDA\d|ROCm\d|Vulkan\d|Metal|SYCL\d)/i.test(dev);
-const CAPS = { completion: '文本补全', vision: '视觉', audio: '音频', tools: '工具调用', thinking: '思考', embedding: '向量', insert: '插入' };
+const capabilityLabels = () => ({ completion: tr("Text completion", "文本补全"), vision: tr("Vision", "视觉"), audio: tr("Audio", "音频"), tools: tr("Tool calling", "工具调用"), thinking: tr("Thinking", "思考"), embedding: tr("Embeddings", "嵌入向量"), insert: tr("Insert", "插入") });
 
 // ---------------------------------------------------------------- state
 let snap = null, D = null;
@@ -391,54 +831,137 @@ let radarWindow = 300;
 const T = { tps: 0, gpu: 0, cpu: 0, vram: 0, ctx: 0, pitch: 0, roll: 0, fpx: 0, fpy: 0, temp: 0, pwr: 0, cpuPwr: 0, ram: 0, rcores: 0, trend: 0, memUtil: 0 };
 const S = { ...T };
 const prev = { t: 0, tps: 0, gpu: 0 };
-const flight = { active: false, t0: 0, t0Wall: 0, tFirst: null, tokens: 0, liveRate: 0, ctrl: null, e0: null };
+const flight = { active: false, t0: 0, t0Wall: 0, tFirst: null, tokens: 0, ctrl: null, e0: null };
 const FLIGHTS_KEY = 'ollamaCockpit.flights';
 let flights = loadFlights();
 let cpuPwrPeak = 0;
 let selectedGpuIdx = 0;
+let gpuSelectionKey = '';
 
 function loadFlights() {
-  try { return JSON.parse(localStorage.getItem(FLIGHTS_KEY) || '[]'); } catch { return []; }
+  try {
+    const list = JSON.parse(localStorage.getItem(FLIGHTS_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((f) => Number.isFinite(f?.start)) : [];
+  } catch { return []; }
 }
 function saveFlights() {
-  if (MODE === 'demo') return;
+  if (MODE !== 'live') return;
   try { localStorage.setItem(FLIGHTS_KEY, JSON.stringify(flights.slice(0, 80))); } catch { /* storage off */ }
 }
 
 // ---------------------------------------------------------------- telemetry link
 // With the local server: live SSE. Without it (GitHub Pages / Hugging Face Space): replay demo/demo.json.
 const REPO = 'https://github.com/FelixJiashengFu/ollama-hud';
-let MODE = 'live';
+let MODE = 'initial', streamLost = false, demoMissing = false;
+let liveReady = false, useServerFlights = false;
+
+async function fetchJson(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
 
 async function boot() {
-  try {
-    const r = await fetch('/api/history', { cache: 'no-store' });
-    if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
-      const h = await r.json();
-      hist = h.concat(hist.filter((x) => x.t > (h.at(-1)?.t ?? 0)));
-      startLive();
-      return;
-    }
-  } catch { /* no local server */ }
-  startDemo();
+  // Health is present in both current engines. History still recognizes older Deno releases.
+  const [health, history] = await Promise.allSettled([
+    fetchJson('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3500) }),
+    fetchJson('/api/history', { cache: 'no-store', signal: AbortSignal.timeout(3500) }),
+  ]);
+  if (history.status === 'fulfilled' && Array.isArray(history.value)) {
+    hist = history.value;
+    MODE = health.status === 'fulfilled' && health.value?.replay ? 'replay' : 'live';
+    renderMode();
+    startLive();
+  } else {
+    await startDemo();
+  }
 }
 
 function startLive() {
   const es = new EventSource('/api/stream');
-  es.onmessage = (ev) => { try { onSnap(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
-  es.onerror = () => { $('#link').textContent = '座舱服务断开'; $('#link').className = 'bad'; };
-  loadModelList();
-  fetch('/api/lan').then((r) => r.json()).then((j) => { if (!j.remote) $('#phone-btn').hidden = false; }).catch(() => {});
-  // Sync cross-device persistent flight log when backed by the Rust engine.
-  fetch('/api/flights').then((r) => r.ok ? r.json() : null).then((list) => {
-    if (!Array.isArray(list) || !list.length) return;
-    const seen = new Set(flights.map((f) => f.start));
-    for (const f of list) if (!seen.has(f.start)) flights.push(f);
-    flights.sort((a, b) => (b.start ?? 0) - (a.start ?? 0));
-    flights = flights.slice(0, 120);
+  es.onmessage = ({ data }) => {
+    try {
+      const s = JSON.parse(data);
+      if (!s.link) return;
+      streamLost = false;
+      if (s.engine?.replay && MODE !== 'replay') { MODE = 'replay'; renderMode(); }
+      onSnap(s);
+      if (MODE === 'replay' && !liveReady) {
+        liveReady = true;
+        flights = [];
+        if (s.engine?.kind === 'rust') syncFlights();
+      }
+      if (MODE === 'live' && !liveReady) {
+        liveReady = true;
+        fetchJson('/api/lan').then((j) => { $('#phone-btn').hidden = !!j.remote; }).catch(() => {});
+        if (s.engine?.kind === 'rust') {
+          useServerFlights = true;
+          syncFlights();
+        }
+      }
+      if (MODE === 'live' && s.link.ok && (!modelsLoaded || !previousLink) && !modelsLoading) loadModelList();
+      if (!s.link.ok) renderModelPlaceholder();
+      previousLink = s.link.ok;
+    } catch (error) {
+      console.error(error);
+    }
+  };
+  es.onerror = () => { streamLost = true; renderLink(); renderModelControls(); };
+}
+
+async function syncFlights() {
+  try {
+    const list = await fetchJson('/api/flights');
+    if (!Array.isArray(list)) return;
+    const key = (f) => JSON.stringify([f.start, f.src ?? 'test', f.model ?? '']);
+    const merged = new Map(flights.map((f) => [key(f), f]));
+    for (const f of list) merged.set(key(f), f);
+    flights = [...merged.values()].sort((a, b) => b.start - a.start).slice(0, 120);
+    if (MODE === 'replay') setStats(flights[0] ?? {});
     logKey = null;
     updateLog();
-  }).catch(() => {});
+  } catch { /* Browser records remain available offline. */ }
+}
+
+function renderMode() {
+  const readonly = MODE !== 'live';
+  document.body.dataset.mode = MODE;
+  for (const el of document.querySelectorAll('.tf-row, #tf-prompt, #tf-out')) el.hidden = readonly;
+  $('#log-clear').hidden = readonly;
+  $('#demo-note').hidden = !readonly || MODE === 'initial';
+  $('#demo-note').innerHTML = MODE === 'demo'
+    ? tr('This online demo replays recorded telemetry from a Gemma 4 run on an RTX 2080. <a href="{0}" target="_blank" rel="noopener">Local setup ↗</a>', '此在线演示回放 RTX 2080 上运行 Gemma 4 时采集的遥测。<a href="{0}" target="_blank" rel="noopener">本地安装 ↗</a>', REPO)
+    : tr('Reading a recording. Live generation and model controls are disabled in replay.', '正在查看录制数据。回放期间无法发起实时生成或控制模型。');
+  renderModelControls();
+}
+
+function renderLink(d = D) {
+  const el = $('#link'), engine = d?.s.engine;
+  let state, message;
+  if (demoMissing) {
+    state = 'error';
+    message = tr('The HUD server and the demo recording are unavailable.', '本地座舱服务与演示录制均不可用。');
+  } else if (streamLost) {
+    state = 'error';
+    message = tr('HUD server disconnected · Reconnecting…', '座舱服务已断开 · 正在重连…');
+  } else if (MODE === 'demo') {
+    state = 'demo';
+    message = tr('Online demo · Recorded telemetry', '在线演示 · 录制遥测');
+  } else if (MODE === 'replay') {
+    state = 'replay';
+    message = tr('Replay · Recorded telemetry', '回放 · 录制遥测');
+  } else if (!d) {
+    state = 'waiting';
+    message = label('waiting');
+  } else {
+    state = d.link.ok ? 'live' : 'error';
+    const version = engine?.kind === 'rust' ? `Rust v${engine.version} · ` : '';
+    message = d.link.ok ? version + 'Ollama' + (d.link.version ? ' ' + d.link.version : '') : version + tr('Ollama disconnected', 'Ollama 未连接');
+  }
+  if (el.textContent !== message) el.textContent = message;
+  el.title = state === 'error' ? (d?.link.err ?? '') : '';
+  el.dataset.state = state;
+  el.classList.toggle('bad', state === 'error');
 }
 
 function shiftSnap(src, off) {
@@ -460,16 +983,20 @@ function shiftSnap(src, off) {
 
 async function startDemo() {
   MODE = 'demo';
+  renderMode();
   let data;
-  try { data = await fetch('demo/demo.json').then((r) => r.json()); } catch {
-    $('#link').textContent = '没有连上本地服务，也没有演示数据';
-    $('#link').className = 'bad';
+  try {
+    data = await fetchJson('./demo/demo.json');
+    if (!Array.isArray(data.frames) || !data.frames.length) throw new Error('Empty recording');
+  } catch {
+    demoMissing = true;
+    renderLink();
     return;
   }
-  const resolve = (v) => v && typeof v === 'object' && v.$ref ? data.statics[v.$ref] : v;
+  const resolve = (v) => v && typeof v === 'object' && v.$ref ? data.statics?.[v.$ref] : v;
   for (const s of data.frames) {
-    for (const m of s.models) m.show = resolve(m.show);
-    for (const r of s.runners) for (const k of ['cmd', 'flags', 'props', 'meta', 'load']) r[k] = resolve(r[k]);
+    for (const m of s.models ?? []) m.show = resolve(m.show);
+    for (const r of s.runners ?? []) for (const k of ['cmd', 'flags', 'props', 'meta', 'load']) r[k] = resolve(r[k]);
     for (const p of s.win?.procs ?? []) p.cmd = resolve(p.cmd);
   }
   const frames = data.frames, rec0 = frames[0].t, dur = frames[frames.length - 1].t - rec0 + 1000;
@@ -483,7 +1010,8 @@ async function startDemo() {
       loop = lap; idx = -1;
       flights = (data.flights ?? []).map((f) => ({ ...f, start: f.start + off, end: (f.end ?? f.start) + off }));
       logKey = null;
-      if (lap === 0) hist = data.history.filter((p) => p.t < rec0).map((p) => ({ ...p, t: p.t + off }));
+      setStats(flights[0] ?? {});
+      if (lap === 0) hist = (data.history ?? []).filter((p) => p.t < rec0).map((p) => ({ ...p, t: p.t + off }));
     }
     let i = idx;
     while (i + 1 < frames.length && frames[i + 1].t - rec0 <= within) i++;
@@ -492,18 +1020,12 @@ async function startDemo() {
   tick();
   setInterval(tick, 200);
 
-  const tf = $('.tf');
-  for (const el of tf.querySelectorAll('.tf-row, #tf-prompt, #tf-out')) el.style.display = 'none';
-  tf.insertAdjacentHTML('afterbegin', `
-    <div class="note demo-note">这是<b>在线演示</b>：网页连不到你电脑上的 Ollama，这里回放的是作者电脑
-    （RTX 2080 8GB · Ryzen 9 9950X3D · 16GB 内存 · gemma4:12b-it-qat）上录制的一段真实数据，包括一次试飞。
-    <br>把项目下载到本机，双击 <b>Start-Cockpit.cmd</b>，就能看自己电脑的实时数据、自己试飞。
-    <br><a href="${REPO}" target="_blank" rel="noopener">去 GitHub 下载 →</a></div>`);
-  if (flights[0]) setStats(flights[0]);
+
 }
 
 function onSnap(s) {
-  snap = s;
+  snap = { ...s, runners: s.runners ?? [], models: s.models ?? [], link: s.link ?? {ok: false} };
+  s = snap;
   if (s.hist && (!hist.length || s.hist.t > hist[hist.length - 1].t)) {
     hist.push(s.hist);
     if (hist.length > 700) hist.splice(0, hist.length - 700);
@@ -516,15 +1038,20 @@ function onSnap(s) {
   updatePayload(D);
   updateSms(D);
   updateLog();
+  renderModelControls();
 }
 
 function energyAt(s) {
   // Energy counters extrapolated from the snapshot to "now" with the current power draw.
-  if (!s?.energy) return null;
-  const dt = (Date.now() - s.energy.t) / 1000;
-  const gpuW = (s.gpus ?? []).reduce((a, g) => a + (g.power ?? 0), 0);
-  const cpuW = s.win?.cpu?.power ?? 0;
-  return { gpuJ: s.energy.gpuJ + gpuW * dt, cpuJ: s.energy.cpuJ == null ? null : s.energy.cpuJ + cpuW * dt };
+  if (!s?.energy || streamLost) return null;
+  const dt = clamp((Date.now() - s.energy.t) / 1000, 0, 2);
+  const watts = (s.gpus ?? []).map((g) => g.power).filter(Number.isFinite);
+  const gpuW = watts.length ? watts.reduce((a, w) => a + w, 0) : null;
+  const cpuW = s.win?.cpu?.power;
+  return {
+    gpuJ: gpuW != null && Number.isFinite(s.energy.gpuJ) ? s.energy.gpuJ + gpuW * dt : null,
+    cpuJ: cpuW != null && Number.isFinite(s.energy.cpuJ) ? s.energy.cpuJ + cpuW * dt : null,
+  };
 }
 
 function derive(s) {
@@ -538,8 +1065,8 @@ function derive(s) {
   d.runner = s.runners.find((r) => r.pid === s.activePid && r.processing) ?? null;
   d.model = null;
   if (d.runner) d.model = s.models.find((m) => m.show?.blob && normPath(m.show.blob) === normPath(d.runner.modelBlob)) ?? null;
-  if (!d.model) d.model = s.models[0] ?? null;
-  if (!d.runner && d.model) d.runner = s.runners.find((r) => normPath(r.modelBlob) === normPath(d.model.show?.blob)) ?? null;
+  if (!d.model && (!d.runner || s.models.length === 1)) d.model = s.models[0] ?? null;
+  if (!d.runner && d.model) d.runner = s.runners.find((r) => r.modelBlob && normPath(r.modelBlob) === normPath(d.model.show?.blob)) ?? null;
   if (!d.runner) d.runner = s.runners[0] ?? null;
   d.others = s.models.filter((m) => m !== d.model);
   d.rproc = d.runner ? d.procs.find((p) => p.pid === d.runner.pid) : null;
@@ -548,18 +1075,20 @@ function derive(s) {
   d.load = d.runner?.load ?? null;
 
   const slotLive = d.runner?.slotOk;
-  d.tps = slotLive ? (d.runner.processing ? d.runner.rate : 0) : (flight.active ? flight.liveRate : 0);
-  d.nCtx = d.runner?.nCtx ?? d.model?.context_length ?? null;
-  d.ctxUsed = d.runner?.ctxUsed ?? 0;
-  d.ctxLeft = d.nCtx ? Math.max(0, d.nCtx - d.ctxUsed) : null;
+  d.tps = slotLive && d.runner.processing ? d.runner.rate ?? null : null;
+  d.nCtx = (slotLive ? d.runner.nCtx : null) ?? d.model?.context_length ?? null;
+  d.ctxUsed = slotLive ? d.runner.ctxUsed ?? null : null;
+  d.ctxLeft = d.nCtx && d.ctxUsed != null ? Math.max(0, d.nCtx - d.ctxUsed) : null;
   d.busy = !!(d.runner?.processing || flight.active);
-  d.ttl = d.model ? (parseTime(d.model.expires_at) - Date.now()) / 1000 : null;
+  const expiry = parseTime(d.model?.expires_at);
+  d.ttl = Number.isFinite(expiry) ? (expiry - (MODE === 'live' ? Date.now() : s.t)) / 1000 : null;
   if (d.ttl != null && d.ttl > 1e7) d.ttl = Infinity;
-  d.gpuShare = d.model && d.model.size ? d.model.size_vram / d.model.size : null;
-  d.memUsedPct = d.win?.mem ? (1 - d.win.mem.avail / d.win.mem.total) * 100 : null;
+  d.gpuShare = d.model?.size > 0 && Number.isFinite(d.model.size_vram) ? clamp(d.model.size_vram / d.model.size, 0, 1) : null;
+  d.memUsedPct = d.win?.mem?.total ? clamp((1 - d.win.mem.avail / d.win.mem.total) * 100, 0, 100) : null;
   d.logical = d.win?.cpu?.logical ?? null;
   d.rcores = d.rproc && d.logical ? d.rproc.cpu * d.logical / 100 : null;
-  d.gpuPwr = (s.gpus ?? []).length ? s.gpus.reduce((a, g) => a + (g.power ?? 0), 0) : null;
+  const powers = gpus.map((g) => g.power).filter(Number.isFinite);
+  d.gpuPwr = powers.length ? powers.reduce((a, w) => a + w, 0) : null;
   d.cpuPwr = s.win?.cpu?.power ?? null;
   d.totPwr = d.gpuPwr != null || d.cpuPwr != null ? (d.gpuPwr ?? 0) + (d.cpuPwr ?? 0) : null;
   d.hardFaults = s.win?.mem?.hardFaults ?? null;
@@ -589,29 +1118,35 @@ function lastSortie() {
   if (!b) return a;
   return (a.start ?? 0) >= (b.start ?? 0) ? a : b;
 }
+function matchesRequest(sortie, benchmark) {
+  return (!sortie.model || !benchmark.model || sortie.model === benchmark.model)
+    && Math.abs(sortie.start - benchmark.start) <= 1500;
+}
 function overlapsFlight(so) {
-  return flights.some((f) => so.start >= f.start - 1500 && so.start <= (f.end ?? f.start) + 1500)
-    || (flight.active && so.start >= flight.t0Wall - 1500);
+  return flights.some((f) => matchesRequest(so, f))
+    || (flight.active && matchesRequest(so, { start: flight.t0Wall, model: flight.model }));
 }
 
 // ---------------------------------------------------------------- cautions
-const LIGHTS = [
-  ['link', '服务链路', 'Ollama 服务无法连接'],
-  ['parked', '未载入模型', '当前没有模型驻留在内存或显存中'],
-  ['offload', 'CPU 分载', '模型没有全部放进显存，部分层在 CPU 上计算，解码速度会明显下降'],
-  ['vram', '显存将满', '显存占用超过 95%'],
-  ['ram', '内存吃紧', '系统内存占用超过 90%'],
-  ['swap', '内存换页', '内存占用 ≥ 85% 且每秒从磁盘读回大量内存页（硬缺页 ≥ 1000 页/秒为黄，≥ 10000 为红），多半是内存不够、系统在换页'],
-  ['temp', '显卡过热', 'GPU 温度 ≥ 80°C 为黄，≥ 87°C 为红'],
-  ['throttle', '显卡降频', 'GPU 因温度或硬件原因降频'],
-  ['ctx', '上下文将满', '上下文已用 ≥ 85% 为黄，≥ 98% 为红'],
-  ['trunc', '上下文截断', '最近一次请求超出上下文窗口，旧内容被丢弃（模型会“忘记”开头）'],
-  ['fuel', '即将卸载', '模型驻留时间剩余不到 30 秒，之后再用需要重新加载'],
-  ['sensor', '传感器缺失', 'nvidia-smi / 系统采样 / 推理进程 / Ollama 日志有缺失'],
+const alertLabels = () => [
+  ['link', tr("Ollama link", "服务链路"), tr("The HUD cannot reach the Ollama server", "Ollama 服务无法连接")],
+  ['parked', tr("No resident model", "未载入模型"), tr("No model is currently resident", "当前没有模型驻留在内存或显存中")],
+  ['offload', tr("CPU offload", "CPU 分载"), tr("Part of the model runs on the CPU. Decode throughput may fall when layers spill out of GPU memory.", "部分模型在 CPU 上运行。模型层放不进显存时，解码吞吐可能下降。")],
+  ['vram', tr("GPU memory pressure", "显存将满"), tr("GPU memory usage is at least 95% (warning at 99%)", "显存使用率达到 95%（99% 时触发警告）")],
+  ['ram', tr("System memory pressure", "内存吃紧"), tr("System memory usage is at least 90% (warning at 97%)", "系统内存使用率达到 90%（97% 时触发警告）")],
+  ['swap', tr("Possible paging", "可能正在换页"), tr("System memory usage is ≥85%, with at least 1,000 hard faults/s (warning at 10,000/s). Check swap activity to confirm paging.", "系统内存使用率 ≥85%，且硬缺页 ≥1,000 页/秒（10,000 页/秒时触发警告）。请结合交换空间活动判断。")],
+  ['temp', tr("GPU temperature", "显卡过热"), tr("GPU temperature is ≥80°C (warning at 87°C)", "GPU 温度 ≥ 80°C 为黄，≥ 87°C 为红")],
+  ['throttle', tr("GPU throttling", "显卡降频"), tr("GPU clocks are being limited by temperature or hardware conditions", "GPU 因温度或硬件原因降频")],
+  ['ctx', tr("Context nearly full", "上下文将满"), tr("Context usage is ≥85% (warning at 98%)", "上下文已用 ≥ 85% 为黄，≥ 98% 为红")],
+  ['trunc', tr("Context truncation", "上下文截断"), tr("The active or a recent request exceeded its context window and may have dropped earlier tokens", "当前或近期请求超出上下文窗口，可能已丢弃较早的 token")],
+  ['fuel', tr("Model expiry approaching", "即将卸载"), tr("The idle model has under 30 seconds left before it may unload", "模型驻留时间剩余不到 30 秒，之后再用需要重新加载")],
+  ['sensor', tr("Telemetry unavailable", "传感器缺失"), tr("One or more GPU, system, runner, or Ollama log sources are unavailable", "GPU、系统、推理进程或 Ollama 日志中有遥测数据不可用")],
 ];
-const REASONS = [[0x1, '空闲'], [0x2, '应用时钟'], [0x4, '功耗墙'], [0x8, '硬件降速'], [0x10, '同步加速'],
-  [0x20, '温度墙'], [0x40, '硬件过热'], [0x80, '电源制动'], [0x100, '显示时钟']];
+const clockLimitLabels = () => [[0x1, tr("Idle", "空闲")], [0x2, tr("Applications clocks", "应用时钟")], [0x4, tr("Power limit", "功耗墙")], [0x8, tr("Hardware slowdown", "硬件降速")], [0x10, tr("Sync boost", "同步加速")],
+  [0x20, tr("Thermal limit", "温度墙")], [0x40, tr("Hardware thermal slowdown", "硬件过热")], [0x80, tr("Power brake", "电源制动")], [0x100, tr("Display clocks", "显示时钟")]];
 function reasonBits(g) { return g?.reasons ? parseInt(g.reasons, 16) || 0 : 0; }
+
+function sawRecently(end, now) { return end <= now && now - end < 600000; }
 
 function cautions(d) {
   const L = {}, why = {};
@@ -620,24 +1155,24 @@ function cautions(d) {
   L.parked = d.link.ok && !d.model ? 'info' : 0;
   if (d.gpuShare != null && d.gpuShare < 0.995) {
     L.offload = 1;
-    why.offload = d.layersCpu != null ? `${d.layersCpu} 层在 CPU` : `${Math.round((1 - d.gpuShare) * 100)}% 在 CPU`;
+    why.offload = d.layersCpu != null ? tr("{0} CPU layers", "{0} 层在 CPU", d.layersCpu) : tr("{0}% reported outside GPU memory", "报告中有 {0}% 分配在显存之外", Math.round((1 - d.gpuShare) * 100));
   }
   if (g?.memUsed != null && g.memTotal) { L.vram = lvlOf(g.memUsed / g.memTotal, 0.95, 0.99); why.vram = `${(g.memUsed / g.memTotal * 100).toFixed(0)}%`; }
   if (d.memUsedPct != null) { L.ram = lvlOf(d.memUsedPct, 90, 97); why.ram = `${d.memUsedPct.toFixed(0)}%`; }
   // Hard faults alone also count memory-mapped file reads by any program; only call it swapping under memory pressure.
-  if (d.hardFaults != null && (d.memUsedPct ?? 0) >= 85) { L.swap = lvlOf(d.hardFaults, 1000, 10000); why.swap = `${fNum(Math.round(d.hardFaults))} 页/秒`; }
+  if (d.hardFaults != null && (d.memUsedPct ?? 0) >= 85) { L.swap = lvlOf(d.hardFaults, 1000, 10000); why.swap = tr("{0}/s", "{0} 次/秒", fNum(Math.round(d.hardFaults))); }
   if (g?.temp != null) { L.temp = lvlOf(g.temp, 80, 87); why.temp = `${g.temp}°C`; }
   const bits = reasonBits(g);
   L.throttle = bits & 0xC0 ? 2 : bits & 0x28 ? 1 : 0;
-  if (d.nCtx && d.ctxUsed) { L.ctx = lvlOf(d.ctxUsed / d.nCtx, 0.85, 0.98); why.ctx = `剩 ${fNum(d.ctxLeft)}`; }
-  const recentTrunc = (snap?.sorties ?? []).find((so) => so.truncated && Date.now() - so.end < 10 * 60 * 1000);
-  if (d.runner?.sortie?.shifted) { L.trunc = 2; why.trunc = '当前请求正在截断'; }
-  else if (recentTrunc) { L.trunc = 2; why.trunc = `${fTime(recentTrunc.end)} 那次`; }
-  if (d.model && !d.busy && d.ttl != null && d.ttl < 30) { L.fuel = 1; why.fuel = `${Math.max(0, Math.round(d.ttl))} 秒`; }
-  const missing = [d.s.gpuErr, d.s.winErr, d.model && !d.runner ? '未找到推理进程' : '', d.s.log && !d.s.log.ok ? '读不到 Ollama 日志' : ''].filter(Boolean);
+  if (d.nCtx && d.ctxUsed) { L.ctx = lvlOf(d.ctxUsed / d.nCtx, 0.85, 0.98); why.ctx = tr("{0} left", "剩 {0}", fNum(d.ctxLeft)); }
+  const recentTrunc = (snap?.sorties ?? []).find((so) => so.truncated && sawRecently(so.end, d.s.t));
+  if (d.runner?.sortie?.shifted) { L.trunc = 2; why.trunc = tr("Active request is truncating context", "当前请求正在截断"); }
+  else if (recentTrunc) { L.trunc = 2; why.trunc = tr("Request at {0}", "{0} 那次", fTime(recentTrunc.end)); }
+  if (d.model && !d.busy && d.ttl != null && d.ttl < 30) { L.fuel = 1; why.fuel = tr("{0} s", "{0} 秒", Math.max(0, Math.round(d.ttl))); }
+  const missing = [d.s.gpuErr ? tr('GPU telemetry unavailable', 'GPU 遥测不可用') : '', d.s.winErr ? tr('System telemetry unavailable', '系统遥测不可用') : '', d.model && !d.runner ? tr("Runner process unavailable", "未找到推理进程") : '', d.s.log && !d.s.log.ok ? tr("Ollama log unavailable", "读不到 Ollama 日志") : ''].filter(Boolean);
   const sensorBad = missing.length || (d.model && d.runner && !d.runner.slotOk && d.phase !== 'SPOOLUP');
   L.sensor = sensorBad ? 1 : 0;
-  if (sensorBad) why.sensor = missing.join(' · ') || '推理进程无响应';
+  if (sensorBad) why.sensor = missing.join(' · ') || tr("Runner telemetry unavailable", "推理进程遥测不可用");
   return { L, why };
 }
 
@@ -657,52 +1192,61 @@ function renderMasters() {
 }
 
 // ---------------------------------------------------------------- top bar
-$('#ann').innerHTML = LIGHTS.map(([id, zh, tip]) => `<div class="light" id="L-${id}" title="${esc(tip)}">${zh}<small id="Ls-${id}"></small></div>`).join('');
-const PHASES = {
-  NOLINK: ['未连接', 'Ollama 服务没有响应', C.red],
-  SPOOLUP: ['加载中', '模型正在载入内存与显存', C.amber],
-  PREFILL: ['预填充', '正在读入提示词', C.cyan],
-  DECODE: ['解码', '正在逐字生成', C.hud],
-  IDLE: ['待命', '模型已驻留，随时可用', C.dim],
-  PARKED: ['停机', '没有载入模型', C.muted],
-};
+function renderAlerts() {
+  $('#ann').innerHTML = alertLabels().map(([id, name, tip]) =>
+    `<div class="light" id="L-${id}" title="${esc(tip)}">${name}<small id="Ls-${id}"></small></div>`).join('');
+}
+const phaseInfo = (phase) => ({
+  NOLINK: [tr('Disconnected', '未连接'), tr('Ollama connection unavailable', 'Ollama 服务未连接'), C.red],
+  SPOOLUP: [tr('Loading', '加载中'), tr('Loading model into memory', '正在将模型载入内存'), C.amber],
+  PREFILL: [tr('Prefill', '预填充'), tr('Processing input tokens', '正在处理输入 token'), C.cyan],
+  DECODE: [tr('Decode', '解码'), tr('Generating output tokens', '正在生成输出 token'), C.hud],
+  IDLE: [tr('Ready', '待命'), tr('Model resident and idle', '模型已驻留，等待请求'), C.dim],
+  PARKED: [tr('Standby', '待机'), tr('No resident model', '无驻留模型'), C.muted],
+}[phase]);
 
 function updateTop(d) {
   const m = d.model;
-  $('#cs-model').textContent = m ? m.name : '— 无模型载入 —';
+  $('#cs-model').textContent = m ? m.name : tr("No resident model", "— 无模型载入 —");
   $('#cs-sub').textContent = m
-    ? `${m.details?.parameter_size ?? ''} · ${m.details?.quantization_level ?? ''}${d.layersGpu != null ? ` · GPU ${d.layersGpu} 层 / CPU ${d.layersCpu} 层` : ''}${d.others.length ? ` · 另有 ${d.others.length} 个模型` : ''}`
-    : d.link.ok ? '在终端运行 ollama run，或用下方试飞载入模型' : '启动 Ollama 后自动连接';
-  const link = $('#link');
-  link.className = d.link.ok ? '' : 'bad';
+    ? [m.details?.parameter_size, m.details?.quantization_level, d.layersGpu != null ? tr('{0} GPU / {1} CPU layers', 'GPU {0} 层 / CPU {1} 层', d.layersGpu, d.layersCpu) : '', d.others.length ? tr('{0} more', '另有 {0} 个模型', d.others.length) : ''].filter(Boolean).join(' · ')
+    : d.others.length ? tr('Model to runner mapping unavailable', '无法确认推理进程对应的模型') : d.link.ok ? tr("Run ollama run or start a Test Flight", "在终端运行 ollama run，或用下方试飞载入模型") : tr("Waiting for the Ollama server", "启动 Ollama 后自动连接");
+  renderLink(d);
+  $('#sum-tps').textContent = d.tps == null ? '—' : `${fTps(d.tps)} tok/s`;
+  $('#sum-phase').textContent = phaseInfo(d.phase)[0];
+  $('#sum-vram').textContent = fMiB(d.gpu?.memUsed);
+  $('#sum-gpu').textContent = d.gpu?.memTotal ? tr('of {0} · {1}', '容量 {0} · {1}', fMiB(d.gpu.memTotal), d.gpu.name ?? 'GPU') : d.gpu?.name ?? '—';
+  $('#sum-ram').textContent = d.memUsedPct == null ? '—' : `${d.memUsedPct.toFixed(0)}%`;
+  $('#sum-cpu').textContent = d.win?.cpu?.total == null ? '—' : `CPU ${d.win.cpu.total.toFixed(0)}%`;
   const eng = d.s.engine;
-  const engTag = eng?.kind === 'rust' ? `Rust v${eng.version} · ` : '';
-  link.textContent = MODE === 'demo' ? '在线演示 · 回放真实录制数据'
-    : eng?.replay ? `Rust 回放模式 · 真实录制数据`
-    : d.link.ok ? `${engTag}Ollama ${d.link.version ?? '?'}` : `${engTag}链路中断 ${d.link.err ?? ''}`;
   const recBtn = $('#rec-btn');
-  if (MODE === 'live' && eng?.kind === 'rust' && !eng.replay) {
-    recBtn.hidden = false;
-    const rec = eng.recording;
-    recBtn.classList.toggle('on', !!rec?.active);
-    $('#rec-label').textContent = rec?.active ? '● 停止' : '录制';
-    $('#rec-sub').textContent = rec?.active ? `${rec.frames}帧 · ${Math.round(rec.durationSec)}s` : '黑匣子';
-  } else {
-    recBtn.hidden = true;
-  }
+  recBtn.hidden = MODE !== 'live' || eng?.kind !== 'rust';
+  const rec = eng?.recording;
+  recBtn.classList.toggle('on', !!rec?.active);
+  $('#rec-label').textContent = rec?.active ? tr('Stop & export', '停止并导出') : label('record');
+  $('#rec-download').hidden = recBtn.hidden || rec?.active || !(rec?.frames > 0);
+  $('#rec-sub').textContent = rec?.active ? tr('{0} frames · {1}s', '{0} 帧 · {1} 秒', rec.frames, Math.round(rec.durationSec)) : '';
   $('#pwr-total').textContent = fW(d.totPwr);
   $('#pwr-split').textContent = `CPU ${fW(d.cpuPwr)} · GPU ${fW(d.gpuPwr)}`;
-  for (const [id, , tip] of LIGHTS) {
+  for (const [id, , tip] of alertLabels()) {
     const v = d.cautions.L[id] ?? 0;
     const el = $('#L-' + id);
     el.className = 'light' + (v === 'info' ? ' info' : v === 1 ? ' l1' : v === 2 ? ' l2' : '');
     const why = d.cautions.why[id];
     $('#Ls-' + id).textContent = v ? (why ?? '') : '';
-    el.title = why ? `${tip}\n当前：${why}` : tip;
+    el.title = why ? tr("{0}\nCurrent reading: {1}", "{0}\n当前：{1}", tip, why) : tip;
   }
+  const count = Object.values(d.cautions.L).filter((level) => level === 1 || level === 2).length;
+  $('#alert-count').textContent = count ? tr('· {0} active', '· {0} 项生效', count) : '';
   renderMasters();
 }
-setInterval(() => { $('#clk').textContent = new Date().toLocaleTimeString('en-GB', { hour12: false }); }, 250);
+function updateClock() {
+  const clock = $('#clk');
+  const now = new Date();
+  clock.dateTime = now.toISOString();
+  clock.textContent = fTime(now);
+}
+setInterval(updateClock, 1000);
 
 // ---------------------------------------------------------------- rows helper
 function rowsHtml(items) {
@@ -715,7 +1259,6 @@ function rowsHtml(items) {
     return `<div class="${cls}"><span class="k">${it.k}</span><span class="v" title="${esc(title)}">${it.v}</span>${bar}</div>`;
   }).join('');
 }
-const sec = (t) => `<div class="sec">${t}</div>`;
 
 function updateGpu(d) {
   const g = d.gpu;
@@ -723,63 +1266,80 @@ function updateGpu(d) {
   const sel = $('#gpu-sel');
   if (gpus.length > 1) {
     sel.hidden = false;
-    sel.innerHTML = gpus.map((x, i) => `<button class="${i === selectedGpuIdx ? 'on' : ''}" data-gi="${i}">#${x.index ?? i}</button>`).join('');
-    sel.querySelectorAll('button').forEach((b) => { b.onclick = () => { selectedGpuIdx = +b.dataset.gi; if (snap) onSnap(snap); }; });
+    const key = gpus.map((g, i) => g.index ?? i).join(',');
+    if (key !== gpuSelectionKey) {
+      gpuSelectionKey = key;
+      sel.innerHTML = gpus.map((g, i) => `<button data-gi="${i}">#${esc(g.index ?? i)}</button>`).join('');
+    }
+    for (const button of sel.querySelectorAll('button')) {
+      const selected = +button.dataset.gi === selectedGpuIdx;
+      button.classList.toggle('on', selected);
+      button.setAttribute('aria-pressed', String(selected));
+      button.onclick = () => { selectedGpuIdx = +button.dataset.gi; if (snap) onSnap(snap); };
+    }
   } else {
     sel.hidden = true;
   }
-  $('#gpu-name').textContent = g?.name ?? (d.s.gpuErr ?? '');
-  if (!g) { $('#gpu-rows').innerHTML = `<div class="empty">${esc(d.s.gpuErr ?? '等待 GPU 遥测…')}</div>`; return; }
+  $('#gpu-name').textContent = g?.name ?? '';
+  if (!g) {
+    const text = d.s.gpuErr ? tr('GPU telemetry unavailable', 'GPU 遥测不可用') : tr('Waiting for GPU telemetry…', '等待 GPU 遥测…');
+    $('#gpu-rows').innerHTML = `<div class="empty" title="${esc(d.s.gpuErr)}">${text}</div>`;
+    return;
+  }
   const bits = reasonBits(g);
-  const reasons = REASONS.filter(([b]) => bits & b).map(([, n]) => n).join(' · ') || '无';
+  const reasons = clockLimitLabels().filter(([b]) => bits & b).map(([, n]) => n).join(' · ') || tr("None reported", "无");
   const r = d.rproc;
-  const pstateNote = { P0: '最高性能', P2: '高性能', P3: '中等', P5: '低', P8: '节能', Metal: '统一内存架构' }[g.pstate] ?? '';
+  const pstateNote = { P0: tr("Maximum performance", "最高性能"), P2: tr("High performance", "高性能"), P3: tr("Medium", "中等"), P5: tr("Low", "低"), P8: tr("Energy saving", "节能"), Metal: tr("Unified memory architecture", "统一内存架构") }[g.pstate] ?? '';
   const isApple = g.vendor === 'apple';
   $('#gpu-rows').innerHTML = rowsHtml([
-    { k: isApple ? 'Metal 内存' : '显存', v: `${fNum(g.memUsed)} / ${fNum(g.memTotal)} MiB`, bar: g.memTotal ? g.memUsed / g.memTotal : null, lvl: g.memTotal ? lvlOf(g.memUsed / g.memTotal, 0.95, 0.99) : 0 },
-    r && r.gpuDed != null && { k: '推理进程显存', v: `专用 ${fBytes(r.gpuDed)} + 共享 ${fBytes(r.gpuShared)}`, sub: true,
-      title: '来自 Windows「GPU Process Memory」计数器。共享部分其实在系统内存里，比专用显存慢得多。' },
-    { k: '计算利用率', v: `${g.util ?? '—'} %`, bar: (g.util ?? 0) / 100, title: '采样期间 GPU 有多少时间在执行计算（不代表模型有多少放在 GPU）' },
-    (!isApple || g.memUtil != null) && { k: isApple ? '渲染器利用率' : '显存控制器利用率', v: `${g.memUtil ?? '—'} %`, bar: (g.memUtil ?? 0) / 100, title: isApple ? 'Apple Silicon GPU Renderer Utilization' : '显存读写忙碌程度；大模型解码通常受显存带宽限制' },
-    (!isApple || g.smClock != null) && { k: '核心频率', v: `${fNum(g.smClock)} / ${fNum(g.smClockMax)} MHz`, bar: g.smClockMax ? g.smClock / g.smClockMax : null },
-    (!isApple || g.memClock != null) && { k: '显存频率', v: `${fNum(g.memClock)} / ${fNum(g.memClockMax)} MHz`, bar: g.memClockMax ? g.memClock / g.memClockMax : null },
-    (!isApple || g.fan != null) && { k: '风扇', v: g.fan == null ? '—' : `${g.fan} %`, bar: (g.fan ?? 0) / 100 },
-    { k: '性能档位', v: `${g.pstate ?? '—'} ${pstateNote}` },
-    (!isApple || g.pcieGen != null) && { k: 'PCIe 总线', v: g.pcieGen ? `第 ${g.pcieGen} 代 ×${g.pcieWidth}` : '—', title: 'CPU 分载时，层与层之间的数据要经过 PCIe' },
-    (!isApple || g.reasons != null) && { k: '限频原因', v: esc(reasons), lvl: bits & 0xC0 ? 2 : bits & 0x28 ? 1 : 0 },
+    { k: isApple ? tr("Metal memory", "Metal 内存") : tr("GPU memory", "显存"), v: `${fNum(g.memUsed)} / ${fNum(g.memTotal)} MiB`, bar: g.memTotal ? g.memUsed / g.memTotal : null, lvl: g.memTotal ? lvlOf(g.memUsed / g.memTotal, 0.95, 0.99) : 0 },
+    r && r.gpuDed != null && { k: tr("Runner GPU memory", "推理进程显存"), v: tr("Dedicated {0} + shared {1}", "专用 {0} + 共享 {1}", fBytes(r.gpuDed), fBytes(r.gpuShared)), sub: true,
+      title: tr("Windows GPU Process Memory counter. Shared GPU memory uses system RAM.", "来自 Windows 的 GPU Process Memory 计数器。共享显存使用系统内存。") },
+    { k: tr("Compute utilization", "计算利用率"), v: `${g.util ?? '—'} %`, bar: (g.util ?? 0) / 100, title: tr("Share of the sampling interval with GPU computation active. Model placement is a separate metric.", "GPU 在采样间隔内执行计算的时间占比。模型放置比例单独计算。") },
+    (!isApple || g.memUtil != null) && { k: isApple ? tr("Renderer utilization", "渲染器利用率") : tr("Memory controller utilization", "显存控制器利用率"), v: `${g.memUtil ?? '—'} %`, bar: (g.memUtil ?? 0) / 100, title: isApple ? 'Apple Silicon GPU Renderer Utilization' : tr("Memory controller activity. LLM decoding often depends on memory bandwidth.", "显存读写忙碌程度；大模型解码通常受显存带宽限制") },
+    (!isApple || g.smClock != null) && { k: tr("Core clock", "核心频率"), v: `${fNum(g.smClock)} / ${fNum(g.smClockMax)} MHz`, bar: g.smClockMax ? g.smClock / g.smClockMax : null },
+    (!isApple || g.memClock != null) && { k: tr("Memory clock", "显存频率"), v: `${fNum(g.memClock)} / ${fNum(g.memClockMax)} MHz`, bar: g.memClockMax ? g.memClock / g.memClockMax : null },
+    (!isApple || g.fan != null) && { k: tr("Fan", "风扇"), v: g.fan == null ? '—' : `${g.fan} %`, bar: (g.fan ?? 0) / 100 },
+    { k: tr("Performance state", "性能档位"), v: `${esc(g.pstate ?? '—')} ${pstateNote}` },
+    (!isApple || g.pcieGen != null) && { k: tr("PCIe bus", "PCIe 总线"), v: g.pcieGen ? tr("Gen {0} ×{1}", "第 {0} 代 ×{1}", g.pcieGen, g.pcieWidth) : '—', title: tr("On discrete GPUs, CPU offload can require transfers across PCIe.", "使用独立 GPU 时，将模型层分配给 CPU 可能产生 PCIe 数据传输。") },
+    (!isApple || g.reasons != null) && { k: tr("Clock limit reasons", "限频原因"), v: esc(reasons), lvl: bits & 0xC0 ? 2 : bits & 0x28 ? 1 : 0 },
   ]);
 }
 
 function updateSys(d) {
   const w = d.win;
-  $('#cpu-name').textContent = w?.cpu?.name ?? (d.s.winErr ?? '');
-  if (!w) { $('#sys-rows').innerHTML = `<div class="empty">${esc(d.s.winErr ?? '系统采样启动中（约 6 秒）…')}</div>`; return; }
+  $('#cpu-name').textContent = w?.cpu?.name ?? '';
+  if (!w?.cpu || !w?.mem) {
+    const text = d.s.winErr ? tr('System telemetry unavailable', '系统遥测不可用') : tr('Waiting for system telemetry…', '等待系统遥测…');
+    $('#sys-rows').innerHTML = `<div class="empty" title="${esc(d.s.winErr)}">${text}</div>`;
+    return;
+  }
   const m = w.mem;
   const used = m.total - m.avail;
   const commitUsed = m.commitTotal - m.commitAvail;
   const r = d.rproc, sv = d.serve;
   const hf = m.hardFaults;
   $('#sys-rows').innerHTML = rowsHtml([
-    { k: 'CPU 频率', v: w.cpu.mhz ? `${fNum(w.cpu.mhz)} MHz` : '—' },
-    { k: 'CPU 封装功耗', v: w.cpu.power != null ? `${fW(w.cpu.power)}（RAPL）` : '读不到', title: 'Windows「Energy Meter」计数器里的 RAPL 封装功耗' },
-    { k: '总功耗 CPU+GPU', v: fW(d.totPwr), title: '不含主板、内存、硬盘、风扇和电源损耗' },
-    { k: '内存', v: `${fGiB(used, 1)} / ${fGiB(m.total, 1)}`, bar: used / m.total, lvl: lvlOf(used / m.total * 100, 90, 97) },
-    m.swapTotal && { k: '页面文件（交换）', v: `${fGiB(m.swapUsed, 1)} / ${fGiB(m.swapTotal, 1)}`, bar: m.swapUsed / m.swapTotal,
-      title: 'C:\\pagefile.sys 的使用量。内存不够时，系统把内存页写到硬盘上' },
-    { k: '硬缺页（磁盘读入）', v: hf != null ? `${fNum(Math.round(hf))} 页/秒 ≈ ${fRate(hf * 4096)}` : '—', lvl: used / m.total >= 0.85 ? lvlOf(hf, 1000, 10000) : 0,
-      title: '每秒从磁盘读回内存的页数，来源包括页面文件和其他程序的内存映射文件。内存接近满时持续很高，基本就是在换页，会严重拖慢推理' },
-    { k: '提交', v: `${fGiB(commitUsed, 1)} / ${fGiB(m.commitTotal, 1)}`, bar: commitUsed / m.commitTotal, title: '物理内存 + 页面文件' },
-    r ? { k: '推理进程', v: `${esc(r.name)} #${r.pid}`, head: true } : { k: '推理进程', v: '— 未运行 —' },
-    r && { k: '占用', v: `${r.cpu.toFixed(1)} % ≈ ${d.rcores.toFixed(1)} 核`, sub: true, bar: r.cpu / 100 },
-    r && { k: '内存', v: `工作集 ${fBytes(r.ws)} · 私有 ${fBytes(r.priv)}`, sub: true, title: '私有字节包含 CPU 上的模型层和 KV 缓存' },
-    r && r.peakWs != null && { k: '峰值工作集', v: fBytes(r.peakWs), sub: true },
-    r && { k: '缺页', v: r.faults != null ? `${fNum(Math.round(r.faults))} 次/秒` : '—', sub: true, title: '该进程每秒缺页次数（含软缺页）' },
-    r && { k: '线程', v: `${r.threads} 线程 · ${r.handles} 句柄`, sub: true },
-    r && { k: '磁盘', v: `读 ${fRate(r.ioRead)} · 写 ${fRate(r.ioWrite)}`, sub: true, title: '载入模型时读盘会冲高' },
-    r && { k: '运行时长', v: fClock((Date.now() - parseTime(r.started)) / 1000), sub: true },
-    sv && { k: '服务进程', v: `ollama serve #${sv.pid} · ${sv.cpu.toFixed(1)}% · ${fBytes(sv.ws)}` },
-    { k: '终端会话', v: d.clients.length ? d.clients.map((c) => esc((c.cmd ?? '').replace(/^.*ollama(\.exe)?"?\s*/i, 'ollama '))).join(' | ') : '0',
-      title: d.clients.map((c) => c.cmd).join('\n') },
+    { k: tr("CPU clock", "CPU 频率"), v: w.cpu.mhz ? `${fNum(w.cpu.mhz)} MHz` : '—' },
+    { k: tr("CPU package power", "CPU 封装功耗"), v: fW(w.cpu.power), title: tr("CPU package power reported by an available hardware sensor, such as RAPL.", "由可用硬件传感器（例如 RAPL）报告的 CPU 封装功耗。") },
+    { k: tr("Measured CPU + GPU power", "CPU 和 GPU 实测功耗"), v: fW(d.totPwr), title: tr("Excludes motherboard, memory, drives, fans, and power supply losses.", "不含主板、内存、硬盘、风扇和电源损耗") },
+    { k: tr("Memory", "内存"), v: `${fGiB(used, 1)} / ${fGiB(m.total, 1)}`, bar: used / m.total, lvl: lvlOf(used / m.total * 100, 90, 97) },
+    m.swapTotal && { k: tr("Swap", "交换空间"), v: `${fGiB(m.swapUsed, 1)} / ${fGiB(m.swapTotal, 1)}`, bar: m.swapUsed / m.swapTotal,
+      title: tr("Space used for memory pages written to a swap file or partition.", "交换文件或交换分区中已写入的内存页所占空间。") },
+    { k: tr("Paging activity", "内存换页活动"), v: hf != null ? tr("{0}/s", "{0} 次/秒", fNum(Math.round(hf))) : '—', lvl: used / m.total >= 0.85 ? lvlOf(hf, 1000, 10000) : 0,
+      title: tr("Platform-specific paging signal per second: major faults on Linux, page-ins on macOS, or pages read on Windows. Check memory usage and swap as well.", "每秒的换页相关指标：Linux 为主要缺页，macOS 为页调入，Windows 为磁盘读入的页数。应同时查看内存使用率和交换空间活动。") },
+    { k: tr("Committed memory", "已提交内存"), v: `${fGiB(commitUsed, 1)} / ${fGiB(m.commitTotal, 1)}`, bar: commitUsed / m.commitTotal, title: tr("Committed virtual memory and the commit limit reported by the OS.", "操作系统报告的虚拟内存已提交量与提交上限。") },
+    r ? { k: tr("Runner process", "推理进程"), v: `${esc(r.name)} #${r.pid}`, head: true } : { k: tr("Runner process", "推理进程"), v: tr("Not running", "— 未运行 —") },
+    r && { k: tr("CPU usage", "占用"), v: tr("{0}% ≈ {1} cores", "{0} % ≈ {1} 核", r.cpu?.toFixed(1) ?? '—', d.rcores?.toFixed(1) ?? '—'), sub: true, bar: r.cpu / 100 },
+    r && { k: tr("Memory", "内存"), v: tr("Working set {0} · Private {1}", "工作集 {0} · 私有 {1}", fBytes(r.ws), fBytes(r.priv)), sub: true, title: tr("Private memory as sampled by the OS. Linux reports private resident memory when available.", "由操作系统报告的私有内存。Linux 在可读取时报告私有驻留内存。") },
+    r && r.peakWs != null && { k: tr("Peak working set", "峰值工作集"), v: fBytes(r.peakWs), sub: true },
+    r && { k: tr("Page faults", "缺页"), v: r.faults != null ? tr("{0} faults/s", "{0} 次/秒", fNum(Math.round(r.faults))) : '—', sub: true, title: tr("Per-process page faults per second, including soft faults.", "该进程每秒缺页次数（含软缺页）") },
+    r && { k: tr("Threads", "线程"), v: tr("{0} threads · {1} handles", "{0} 线程 · {1} 句柄", r.threads, r.handles), sub: true },
+    r && { k: tr("Disk I/O", "磁盘"), v: tr("Read {0} · Write {1}", "读 {0} · 写 {1}", fRate(r.ioRead), fRate(r.ioWrite)), sub: true, title: tr("Model loading can increase disk reads.", "载入模型时读盘会冲高") },
+    r && { k: tr("Uptime", "运行时长"), v: fClock(((MODE === 'live' ? Date.now() : d.s.t) - parseTime(r.started)) / 1000), sub: true },
+    sv && { k: tr("Server process", "服务进程"), v: `ollama serve #${sv.pid} · ${sv.cpu.toFixed(1)}% · ${fBytes(sv.ws)}` },
+    { k: tr("CLI sessions", "终端会话"), v: fNum(d.clients.length),
+      title: d.clients.map((c) => c.cmd).filter(Boolean).join('\n') },
   ]);
 }
 
@@ -791,64 +1351,64 @@ function updatePayload(d) {
   const act = $('#pl-actions');
   if (act) act.hidden = !(MODE === 'live' && m && !d.s.engine?.replay);
   if (!m) {
-    if (payloadKey !== 'none') { el.innerHTML = `<div class="empty">尚无模型载入<br><small>在终端运行 <b>ollama run 模型名</b>，或用「试飞」</small></div>`; payloadKey = 'none'; }
+    if (payloadKey !== 'none') { el.innerHTML = tr("<div class=\"empty\">No resident model<br><small>Run <b>ollama run MODEL</b> or start a Test Flight.</small></div>", "<div class=\"empty\">无驻留模型<br><small>在终端运行 <b>ollama run 模型名</b>，或启动试飞。</small></div>"); payloadKey = 'none'; }
     $('#pl-digest').textContent = '';
     return;
   }
   const r = d.runner;
-  const key = [m.digest, m.size_vram, m.context_length, r?.pid, !!r?.meta, !!r?.params, !!d.load?.model, d.others.length].join('|');
+  const key = JSON.stringify([m, r?.pid, r?.meta?.n_vocab, r?.params, d.load?.model, d.nCtx, d.others.map((o) => o.name)]);
   if (key !== payloadKey) { payloadKey = key; el.innerHTML = payloadHtml(d); }
-  $('#pl-digest').textContent = `摘要 ${m.digest?.slice(0, 12) ?? ''}`;
+  $('#pl-digest').textContent = tr("Digest {0}", "摘要 {0}", m.digest?.slice(0, 12) ?? '');
   const ctx = $('#pl-ctx');
-  if (ctx) ctx.innerHTML = d.nCtx ? `${fNum(d.ctxUsed)} / ${fNum(d.nCtx)} · <span class="${d.ctxLeft / d.nCtx < 0.15 ? 'c' : 'g'}">剩 ${fNum(d.ctxLeft)}</span>` : '—';
+  if (ctx) ctx.innerHTML = d.nCtx ? tr("{0} / {1} · <span class=\"{2}\">{3} left</span>", "{0} / {1} · <span class=\"{2}\">剩 {3}</span>", fNum(d.ctxUsed), fNum(d.nCtx), d.ctxLeft / d.nCtx < 0.15 ? 'c' : 'g', fNum(d.ctxLeft)) : '—';
   const ttl = $('#pl-ttl');
-  if (ttl) ttl.textContent = d.busy ? '使用中' : d.ttl === Infinity ? '永久驻留' : d.ttl != null ? `${fClock(Math.max(0, d.ttl))} 后卸载` : '—';
+  if (ttl) ttl.textContent = d.busy ? tr("In use", "使用中") : d.ttl === Infinity ? tr("Indefinite", "永久驻留") : d.ttl != null ? tr("Unloads in {0}", "{0} 后卸载", fClock(Math.max(0, d.ttl))) : '—';
 }
 
 function payloadHtml(d) {
   const m = d.model, r = d.runner, info = m.show?.info ?? {}, L = d.load;
   const arch = info['general.architecture'] ?? m.details?.family ?? '';
   const A = (k) => info[`${arch}.${k}`];
-  const uniq = (v) => Array.isArray(v) ? [...new Set(v)].join('/') : v;
+  const uniq = (v) => Array.isArray(v) ? [...new Set(v)].filter(Number.isFinite).join('/') : fNum(v);
   const swaPattern = A('attention.sliding_window_pattern');
   const swaLayers = Array.isArray(swaPattern) ? swaPattern.filter(Boolean).length : null;
   const experts = A('expert_count');
-  const archKind = experts ? '混合专家' : '稠密';
-  const archSub = experts ? `${experts} 专家 · 每 token 激活 ${A('expert_used_count') ?? '?'}` : `${arch} · ${A('block_count') ?? '?'} 层 · 每 token 全部参数参与`;
+  const archKind = experts ? tr("Mixture of experts", "混合专家") : arch ? tr("Dense", "稠密") : "—";
+  const archSub = experts ? tr("{0} experts · {1} active per token", "{0} 专家 · 每 token 激活 {1}", experts, A('expert_used_count') ?? '?') : tr("{0} · {1} layers", "{0} · {1} 层", arch, A('block_count') ?? '?');
   const qat = /qat/i.test(m.name + ' ' + (info['general.finetune'] ?? ''));
   const params = info['general.parameter_count'];
-  const weightMiB = L ? Object.values(L.model).reduce((a, b) => a + b, 0) : null;
+  const weightMiB = L ? Object.values(L.model ?? {}).reduce((a, b) => a + b, 0) : null;
   const bpw = params && weightMiB ? weightMiB * MiB * 8 / params : null;
   const native = A('context_length');
   const p = r?.params;
   const sampling = p
-    ? `温度 ${+p.temperature.toFixed(2)} · top_k ${p.top_k} · top_p ${+p.top_p.toFixed(2)} · min_p ${+(p.min_p ?? 0).toFixed(2)}`
+    ? tr("Temperature {0} · top_k {1} · top_p {2} · min_p {3}", "温度 {0} · top_k {1} · top_p {2} · min_p {3}", fTps(p.temperature), fNum(p.top_k), fTps(p.top_p), fTps(p.min_p))
     : (m.show?.parameters ?? '').trim().split(/\n/).map((l) => l.trim().replace(/\s+/, ' ')).join(' · ');
   return `
     <div class="pl-name"><b>${esc(m.name)}</b><span>${esc(info['general.finetune'] ?? '')}</span></div>
     <div class="tiles">
-      <div class="tile"><small>参数量</small><b>${esc(m.details?.parameter_size ?? '—')}</b><span>${params ? fNum(params) + ' 个' : ''}</span></div>
-      <div class="tile"><small>模型架构</small><b>${archKind}</b><span title="${esc(archSub)}">${esc(archSub)}</span></div>
-      <div class="tile"><small>量化格式</small><b>${esc(m.details?.quantization_level ?? '—')}${qat ? ' · QAT' : ''}</b><span>${qat ? '量化感知训练 · ' : ''}${bpw ? `平均 ${bpw.toFixed(2)} 位/参数` : esc((m.details?.format ?? '').toUpperCase())}</span></div>
-      <div class="tile"><small>文件大小</small><b>${m.disk ? fGiB(m.disk) : '—'}</b><span>载入后占用 ${fGiB(m.size)}</span></div>
+      <div class="tile"><small>${label('parameters')}</small><b>${esc(m.details?.parameter_size ?? '—')}</b><span>${params ? fNum(params) : ''}</span></div>
+      <div class="tile"><small>${label('architecture')}</small><b>${archKind}</b><span title="${esc(archSub)}">${esc(archSub)}</span></div>
+      <div class="tile"><small>${label('quantization')}</small><b>${esc(m.details?.quantization_level ?? '—')}${qat ? ' · QAT' : ''}</b><span>${qat ? tr("Quantization-aware training · ", "量化感知训练 · ") : ''}${bpw ? tr("Average {0} bits/parameter", "平均 {0} 位/参数", bpw.toFixed(2)) : esc((m.details?.format ?? '').toUpperCase())}</span></div>
+      <div class="tile"><small>${label('diskSize')}</small><b>${m.disk ? fGiB(m.disk) : '—'}</b><span>${label('retained', fGiB(m.size))}</span></div>
     </div>
     ${rowsHtml([
-      { k: '模型家族', v: esc(m.details?.family ?? arch) },
-      { k: '层数', v: A('block_count') ? `${A('block_count')} · 隐藏 ${A('embedding_length')} · 前馈 ${A('feed_forward_length')}` : '—',
-        title: A('block_count') ? `${A('block_count')} 层 · 隐藏维度 ${fNum(A('embedding_length'))} · 前馈维度 ${fNum(A('feed_forward_length'))}` : '' },
-      A('attention.head_count') && { k: '注意力', v: `${uniq(A('attention.head_count'))} 头 · KV ${uniq(A('attention.head_count_kv'))}${A('attention.sliding_window') ? ` · 滑窗 ${A('attention.sliding_window')}` : ''}`,
-        title: `${uniq(A('attention.head_count'))} 个注意力头 · KV 头 ${uniq(A('attention.head_count_kv'))}${A('attention.sliding_window') ? ` · 滑动窗口 ${fNum(A('attention.sliding_window'))}${swaLayers != null ? `（${swaLayers}/${swaPattern.length} 层用滑窗）` : ''}` : ''}` },
-      native && { k: '原生上下文上限', v: fNum(native), title: '模型训练时支持的最大长度（token）；能否跑满取决于内存' },
-      { k: '当前窗口', v: d.nCtx ? `${fNum(d.nCtx)}${native ? `（原生的 ${(d.nCtx / native * 100).toFixed(1)}%）` : ''}` : '—' },
-      { k: '已用 / 剩余', v: `<span id="pl-ctx"></span>` },
-      r?.meta?.n_vocab && { k: '词表', v: fNum(r.meta.n_vocab) },
-      { k: '驻留', v: `<span id="pl-ttl"></span>` },
-      sampling && { k: '默认采样', v: esc(sampling), title: sampling },
-      m.show?.license && { k: '许可证', v: esc(m.show.license) },
-      m.show?.modified_at && { k: '下载/修改', v: new Date(parseTime(m.show.modified_at)).toLocaleString('zh-CN', { hour12: false }) },
-      d.others.length && { k: '其他已载入', v: d.others.map((o) => esc(o.name)).join(', ') },
+      { k: tr("Model family", "模型家族"), v: esc(m.details?.family ?? arch) },
+      { k: tr("Layers", "层数"), v: A('block_count') ? tr("{0} · Hidden {1} · FFN {2}", "{0} · 隐藏 {1} · 前馈 {2}", fNum(A('block_count')), fNum(A('embedding_length')), fNum(A('feed_forward_length'))) : '—',
+        title: A('block_count') ? tr("{0} layers · Hidden dimension {1} · Feed-forward dimension {2}", "{0} 层 · 隐藏维度 {1} · 前馈维度 {2}", A('block_count'), fNum(A('embedding_length')), fNum(A('feed_forward_length'))) : '' },
+      A('attention.head_count') && { k: tr("Attention", "注意力"), v: tr("{0} heads · KV {1}{2}", "{0} 头 · KV {1}{2}", uniq(A('attention.head_count')), uniq(A('attention.head_count_kv')), A('attention.sliding_window') ? tr(" · SWA {0}", " · 滑窗 {0}", fNum(A('attention.sliding_window'))) : ''),
+        title: tr("{0} attention heads · {1} KV heads{2}", "{0} 个注意力头 · KV 头 {1}{2}", uniq(A('attention.head_count')), uniq(A('attention.head_count_kv')), A('attention.sliding_window') ? tr(" · Sliding window {0}{1}", " · 滑动窗口 {0}{1}", fNum(A('attention.sliding_window')), swaLayers != null ? tr(" ({0}/{1} layers use SWA)", "（{0}/{1} 层用滑窗）", swaLayers, swaPattern.length) : '') : '') },
+      native && { k: tr("Native context limit", "原生上下文上限"), v: fNum(native), title: tr("Context limit from model metadata in tokens. Available memory affects the usable window.", "模型元数据报告的上下文上限，单位为 token。可用内存会影响可实际使用的窗口大小。") },
+      { k: tr("Current context window", "当前窗口"), v: d.nCtx ? `${fNum(d.nCtx)}${native ? tr(" ({0}% of native)", "（原生的 {0}%）", (d.nCtx / native * 100).toFixed(1)) : ''}` : '—' },
+      { k: tr("Context used / remaining", "已用 / 剩余"), v: `<span id="pl-ctx"></span>` },
+      r?.meta?.n_vocab && { k: tr("Vocabulary", "词表"), v: fNum(r.meta.n_vocab) },
+      { k: tr("Keep-alive", "驻留"), v: `<span id="pl-ttl"></span>` },
+      sampling && { k: tr("Sampling defaults", "默认采样"), v: esc(sampling), title: sampling },
+      m.show?.license && { k: tr("License", "许可证"), v: esc(m.show.license) },
+      m.show?.modified_at && { k: tr("Modified", "修改时间"), v: new Date(parseTime(m.show.modified_at)).toLocaleString(locale(), { hour12: false }) },
+      d.others.length && { k: tr("Other resident models", "其他已载入"), v: d.others.map((o) => esc(o.name)).join(', ') },
     ])}
-    <div class="chips">${(m.show?.capabilities ?? []).map((c) => `<span class="chip cap">${esc(CAPS[c] ?? c)}</span>`).join('')}</div>`;
+    <div class="chips">${(m.show?.capabilities ?? []).map((c) => `<span class="chip cap">${esc(capabilityLabels()[c] ?? c)}</span>`).join('')}</div>`;
 }
 
 // ---------------------------------------------------------------- stores: layers, weights, KV
@@ -857,61 +1417,62 @@ function updateSms(d) {
   const el = $('#sms');
   const L = d.load, m = d.model, r = d.runner;
   if (!m || !r) {
-    if (smsKey !== 'none') { el.innerHTML = `<div class="empty">等待模型载入</div>`; smsKey = 'none'; }
+    if (smsKey !== 'none') { el.innerHTML = tr("<div class=\"empty\">Waiting for a resident model</div>", "<div class=\"empty\">等待模型载入</div>"); smsKey = 'none'; }
     $('#sms-sub').textContent = '';
     return;
   }
   if (!L) {
     if (smsKey !== 'nolog') {
-      el.innerHTML = `<div class="empty">没有在 Ollama 日志里找到这次加载的记录<br><small>${esc(d.s.log?.path ?? '')}</small></div>`;
+      el.innerHTML = tr("<div class=\"empty\">No matching model load event found in the Ollama log<br><small>{0}</small></div>", "<div class=\"empty\">没有在 Ollama 日志里找到这次加载的记录<br><small>{0}</small></div>", esc(d.s.log?.path ?? ''));
       smsKey = 'nolog';
     }
     return;
   }
-  const sum = (o, gpu) => Object.entries(o).filter(([k]) => isGpuDev(k) === gpu).reduce((a, [, v]) => a + v, 0);
+  const sum = (o, gpu) => Object.entries(o ?? {}).filter(([k]) => isGpuDev(k) === gpu).reduce((a, [, v]) => a + v, 0);
   const wG = sum(L.model, true), wC = sum(L.model, false);
   const kG = sum(L.kv, true), kC = sum(L.kv, false);
   const cG = sum(L.compute, true), cC = sum(L.compute, false);
   const layerPct = L.layersTotal ? L.layersGpu / L.layersTotal : null;
   const wPct = wG + wC ? wG / (wG + wC) : null;
-  const kvType = L.kvCaches[0] ? `${L.kvCaches[0].typeK}/${L.kvCaches[0].typeV}` : '—';
-  $('#sms-sub').textContent = L.startedAt ? `${fTime(L.startedAt)} 载入` : '';
+  const kvType = L.kvCaches?.[0] ? `${L.kvCaches?.[0].typeK}/${L.kvCaches?.[0].typeV}` : '—';
+  $('#sms-sub').textContent = L.startedAt ? tr("Loaded at {0}", "{0} 载入", fTime(L.startedAt)) : '';
   const key = [L.port, L.layersGpu, wG, kG, L.loadSeconds, d.ctxUsed, d.rproc?.gpuDed].join('|');
   if (key === smsKey) return;
   smsKey = key;
-  const fill = (c) => Math.min(d.ctxUsed, c.cells) / c.cells;
+  const fill = (c) => c.cells && d.ctxUsed != null ? clamp(d.ctxUsed / c.cells, 0, 1) : null;
+  const fillText = (c, digits) => fill(c) == null ? '—' : (fill(c) * 100).toFixed(digits);
   el.innerHTML = rowsHtml([
-    { k: '模型层', v: L.layersTotal ? `<span class="g">GPU ${L.layersGpu}</span> · <span class="c">CPU ${L.layersTotal - L.layersGpu}</span> / ${L.layersTotal}` : '—',
-      split: layerPct != null ? [layerPct, 1 - layerPct] : null, title: '含输出层。llama.cpp 从后往前把层放进显存，前面的层留在 CPU' },
-    { k: '模型权重', v: `<span class="g">GPU ${fM(wG)}</span> · <span class="c">CPU ${fM(wC)}</span>`, split: wPct != null ? [wPct, 1 - wPct] : null,
-      title: Object.entries(L.model).map(([k, v]) => `${k}: ${v.toFixed(1)} MiB`).join('\n') },
-    { k: 'KV 缓存', v: `<span class="g">GPU ${fM(kG)}</span> · <span class="c">CPU ${fM(kC)}</span> · ${esc(kvType)}`,
-      split: kG + kC ? [kG / (kG + kC), kC / (kG + kC)] : null, title: `KV 缓存的存放位置与精度（${kvType}）。在 CPU 上的那部分属于 CPU 层` },
-    ...L.kvCaches.map((c) => ({ k: c.kind === 'SWA' ? '滑窗缓存' : c.kind === 'non-SWA' ? '全局缓存' : 'KV 缓存', sub: true,
-      v: `${c.cells}格×${c.layers}层 ${fM(c.mib)} · 用 ${(fill(c) * 100).toFixed(0)}%`, bar: fill(c),
-      title: `${fNum(c.cells)} 格 × ${c.layers} 层 = ${fMiB(c.mib)}，已用 ${(fill(c) * 100).toFixed(1)}%` })),
-    { k: '计算缓冲', v: `<span class="g">GPU ${fM(cG)}</span> · <span class="c">CPU ${fM(cC)}</span>` },
-    L.mmprojMiB && { k: '视觉/音频投影', v: `最多 ${fM(L.mmprojMiB)}`, title: '多模态编码器（看图、听音频）用的显存估算' },
-    { k: 'GPU 比例', v: `层 ${layerPct != null ? (layerPct * 100).toFixed(0) : '—'}% · 权重 ${wPct != null ? (wPct * 100).toFixed(0) : '—'}% · Ollama ${d.gpuShare != null ? (d.gpuShare * 100).toFixed(0) : '—'}%`,
-      title: '层比例、权重比例和 Ollama 显存比例是三个不同的指标，不要混为一谈' },
-    d.rproc?.gpuDed != null && { k: '进程显存', v: `专用 ${fBytes(d.rproc.gpuDed)} · 共享 ${fBytes(d.rproc.gpuShared)}` },
-    { k: '推理线程', v: L.threads ? `${L.threads} / ${L.threadsMax} 逻辑核` : '—', title: L.threads ? `生成 ${L.threads} 线程，批处理 ${L.threadsBatch} 线程` : '' },
-    { k: '计算后端', v: esc(L.backends.join(' + ') || '—') },
-    { k: 'Flash Attention', v: L.flashAttn === 'enabled' ? '已启用' : L.flashAttn === 'auto' ? '自动' : esc(L.flashAttn ?? '—') },
-    L.device && { k: '计算设备', v: esc(L.device) },
-    { k: '加载耗时', v: L.loadSeconds != null ? fSec(L.loadSeconds) : '加载中…', lvl: L.loadSeconds > 30 ? 1 : 0, title: '从启动推理进程到模型就绪（含预热）' },
-    L.sysFree && { k: '加载时空闲', v: `内存 ${esc(L.sysFree)} / ${esc(L.sysTotal)} · 交换 ${esc(L.swapFree)} · 显存 ${esc(L.gpuAvail ?? '—')}` },
+    { k: tr("Model layers", "模型层"), v: L.layersTotal ? `<span class="g">GPU ${L.layersGpu}</span> · <span class="c">CPU ${L.layersTotal - L.layersGpu}</span> / ${L.layersTotal}` : '—',
+      split: layerPct != null ? [layerPct, 1 - layerPct] : null, title: tr("Includes the output layer. With partial llama.cpp offload, the later layers are placed on the GPU first.", "含输出层。llama.cpp 从后往前把层放进显存，前面的层留在 CPU") },
+    { k: tr("Model weights", "模型权重"), v: `<span class="g">GPU ${fM(wG)}</span> · <span class="c">CPU ${fM(wC)}</span>`, split: wPct != null ? [wPct, 1 - wPct] : null,
+      title: Object.entries(L.model ?? {}).map(([k, v]) => `${k}: ${v.toFixed(1)} MiB`).join('\n') },
+    { k: tr("KV cache", "KV 缓存"), v: `<span class="g">GPU ${fM(kG)}</span> · <span class="c">CPU ${fM(kC)}</span> · ${esc(kvType)}`,
+      split: kG + kC ? [kG / (kG + kC), kC / (kG + kC)] : null, title: tr("KV cache placement and precision ({0}).", "KV 缓存的设备分配及精度（{0}）。", kvType) },
+    ...(L.kvCaches ?? []).map((c) => ({ k: c.kind === 'SWA' ? tr("Sliding-window cache", "滑窗缓存") : c.kind === 'non-SWA' ? tr("Global cache", "全局缓存") : tr("KV cache", "KV 缓存"), sub: true,
+      v: tr("{0} cells × {1} layers · {2} · ~{3}% used", "{0} 格 × {1} 层 · {2} · 估计已用 {3}%", c.cells, c.layers, fM(c.mib), fillText(c, 0)), bar: fill(c),
+      title: tr("{0} cells × {1} layers = {2} · ~{3}% used", "{0} 格 × {1} 层 = {2} · 估计已用 {3}%", fNum(c.cells), c.layers, fMiB(c.mib), fillText(c, 1)) })),
+    { k: tr("Compute buffers", "计算缓冲"), v: `<span class="g">GPU ${fM(cG)}</span> · <span class="c">CPU ${fM(cC)}</span>` },
+    L.mmprojMiB && { k: tr("Vision/audio projector", "视觉/音频投影"), v: tr("Up to {0}", "最多 {0}", fM(L.mmprojMiB)), title: tr("Estimated GPU memory for the multimodal encoder.", "多模态编码器（看图、听音频）用的显存估算") },
+    { k: tr("GPU allocation", "GPU 比例"), v: tr("Layers {0}% · Weights {1}% · Ollama {2}%", "层 {0}% · 权重 {1}% · Ollama {2}%", layerPct != null ? (layerPct * 100).toFixed(0) : '—', wPct != null ? (wPct * 100).toFixed(0) : '—', d.gpuShare != null ? (d.gpuShare * 100).toFixed(0) : '—'),
+      title: tr("Layer count, weight buffers, and Ollama's reported memory ratio use different denominators.", "模型层数、权重缓冲区大小和 Ollama 报告的显存比例采用不同的计算基准。") },
+    d.rproc?.gpuDed != null && { k: tr("Process GPU memory", "进程显存"), v: tr("Dedicated {0} · Shared {1}", "专用 {0} · 共享 {1}", fBytes(d.rproc.gpuDed), fBytes(d.rproc.gpuShared)) },
+    { k: tr("Inference threads", "推理线程"), v: L.threads ? tr("{0} / {1} logical cores", "{0} / {1} 逻辑核", L.threads, L.threadsMax) : '—', title: L.threads ? tr("Generation {0} threads · Batch {1} threads", "生成 {0} 线程，批处理 {1} 线程", L.threads, L.threadsBatch) : '' },
+    { k: tr("Compute backend", "计算后端"), v: esc((L.backends ?? []).join(' + ') || '—') },
+    { k: 'Flash Attention', v: L.flashAttn === 'enabled' ? tr("Enabled", "已启用") : L.flashAttn === 'auto' ? tr("Auto", "自动") : esc(L.flashAttn ?? '—') },
+    L.device && { k: tr("Device", "计算设备"), v: esc(lang === 'en' ? L.device.replace(/算力 (?=\d)/g, 'compute capability ') : L.device.replace(/compute capability (?=\d)/gi, '算力 ')) },
+    { k: tr("Load time", "加载耗时"), v: L.loadSeconds != null ? fSec(L.loadSeconds) : tr("Loading…", "加载中…"), lvl: L.loadSeconds > 30 ? 1 : 0, title: tr("Time from runner startup to model readiness, including warmup.", "从启动推理进程到模型就绪（含预热）") },
+    L.sysFree && { k: tr("Free at load", "加载时空闲"), v: tr("RAM {0} / {1} · Swap {2} · GPU {3}", "内存 {0} / {1} · 交换 {2} · 显存 {3}", esc(L.sysFree), esc(L.sysTotal), esc(L.swapFree), esc(L.gpuAvail ?? '—')) },
   ]) + (L.layersTotal && L.layersGpu < L.layersTotal
-    ? `<div class="note">有 ${L.layersTotal - L.layersGpu} 层在 CPU 上：每生成一个 token，GPU 算完自己的层后都要等 CPU 算完这几层（还要读 ${fMiB(wC)} 权重），所以解码速度主要被 CPU 和内存带宽限制。</div>` : '');
+    ? tr("<div class=\"note\">Part of the model runs on the CPU (layers: {0}; weights: {1}). CPU compute and memory bandwidth can limit decode throughput.</div>", "<div class=\"note\">部分模型在 CPU 上运行（{0} 层，权重 {1}）。CPU 算力和内存带宽可能限制解码吞吐。</div>", L.layersTotal - L.layersGpu, fMiB(wC)) : '');
 }
 
 function drawLayers() {
   const { g, w, h } = surface('layers');
   const L = D?.load;
   g.font = `11px ${MONO}`;
-  if (!L?.layersTotal) { g.fillStyle = C.muted; text(g, '层分布：等待加载日志', 0, h / 2, 'left'); return; }
+  if (!L?.layersTotal) { g.fillStyle = C.muted; text(g, tr("Layer placement · Waiting for load logs", "层分布：等待加载日志"), 0, h / 2, 'left'); return; }
   const n = L.layersTotal, nCpu = n - L.layersGpu;
-  const gap = 2, top = 14, bh = h - top - 14;
+  const gap = Math.min(2, w / n * 0.4), top = 14, bh = h - top - 14;
   const cw = (w - gap * (n - 1)) / n;
   for (let i = 0; i < n; i++) {
     const onCpu = i < nCpu;
@@ -922,84 +1483,119 @@ function drawLayers() {
   }
   g.globalAlpha = 1; g.shadowBlur = 0;
   g.fillStyle = C.muted;
-  text(g, '每格 = 一层（左：第 0 层 → 右：输出层）', 0, 6, 'left');
-  g.fillStyle = C.amber; text(g, `CPU ${nCpu} 层`, 0, h - 5, 'left');
-  g.fillStyle = C.hud; text(g, `GPU ${L.layersGpu} 层`, w, h - 5, 'right');
+  text(g, tr("One cell per layer · Input → output", "每格 = 一层（左：第 0 层 → 右：输出层）"), 0, 6, 'left');
+  g.fillStyle = C.amber; text(g, tr("CPU {0} layers", "CPU {0} 层", nCpu), 0, h - 5, 'left');
+  g.fillStyle = C.hud; text(g, tr("GPU {0} layers", "GPU {0} 层", L.layersGpu), w, h - 5, 'right');
 }
 
 // ---------------------------------------------------------------- flight log
 let logKey = null;
 function logEntries() {
+  const source = $('#log-source').value;
+  const query = $('#log-search').value.trim().toLowerCase();
   const ext = (snap?.sorties ?? []).filter((so) => !overlapsFlight(so)).map((so) => ({ ...so, src: 'runner' }));
-  return flights.map((f) => ({ ...f, src: 'test' })).concat(ext).sort((a, b) => b.start - a.start).slice(0, 60);
+  return flights.map((f) => ({ ...f, src: 'test' })).concat(ext)
+    .filter((r) => Number.isFinite(r.start) && (!source || r.src === source) && (!query || (r.model ?? '').toLowerCase().includes(query)))
+    .sort((a, b) => b.start - a.start).slice(0, 60);
 }
 function statusOf(r) {
-  if (r.truncated) return ['截断', 'bad'];
-  if (r.cancelled || r.aborted) return ['中止', 'warn'];
-  if (r.src === 'runner' && !r.exact) return ['估算', 'warn'];
-  if (r.cold) return ['冷启', 'ok'];
-  return ['正常', 'ok'];
+  if (r.truncated) return [tr('Truncated', '上下文截断'), 'bad'];
+  if (r.cancelled || r.aborted) return [tr('Aborted', '已中止'), 'warn'];
+  if (r.src === 'runner' && !r.exact) return [tr('Estimated', '估算'), 'warn'];
+  if (r.doneReason === 'length') return [tr('Output limit', '达到输出上限'), 'warn'];
+  if (r.cold) return [tr('Cold start', '冷启动'), 'ok'];
+  return [tr('Complete', '已完成'), 'ok'];
 }
 function linkFlightsToRunner() {
-  // Borrow the runner's truncation flag for test flights once its log line has arrived.
+  // Match diagnostics after the runner completes the corresponding external entry.
   let changed = false;
   for (const f of flights) {
     if (f.truncChecked) continue;
-    const so = (snap?.sorties ?? []).find((x) => x.start >= f.start - 1500 && x.start <= (f.end ?? f.start) + 1500 && x.final);
+    const so = (snap?.sorties ?? []).find((x) => matchesRequest(x, f) && x.final);
     if (so) { f.truncated = !!so.truncated; f.truncChecked = true; changed = true; }
-    else if (Date.now() - (f.end ?? f.start) > 60000) { f.truncChecked = true; changed = true; }
+    else if ((MODE === 'live' ? Date.now() : snap?.t ?? 0) - (f.end ?? f.start) > 60000) { f.truncChecked = true; changed = true; }
   }
   if (changed) saveFlights();
 }
+
 function updateLog() {
   linkFlightsToRunner();
   const rows = logEntries();
-  const key = rows.map((r) => `${r.start}${r.exact ? 'x' : ''}${r.truncated ? 't' : ''}${r.energyJ ? 'e' : ''}`).join(',');
+  const key = JSON.stringify([rows, $('#log-search').value, $('#log-source').value]);
   if (key === logKey) return;
   logKey = key;
+  $('#log-csv').disabled = !rows.length;
+  const filtered = $('#log-search').value.trim() || $('#log-source').value;
+  const empty = filtered ? tr('No requests match these filters.', '没有符合筛选条件的请求。')
+    : tr('No requests recorded.', '暂无请求记录。');
   $('#log').innerHTML = rows.length ? rows.map((r) => {
-    const [st, cls] = statusOf(r);
-    const eff = r.energyJ && r.decoded ? r.decoded / r.energyJ : null;
-    const tip = [r.model, r.src === 'runner' ? (r.exact ? '外部请求 · 数值来自推理进程日志（精确）' : '外部请求 · 由采样估算') : 'Ollama 返回的统计（精确）',
-      r.cached ? `复用缓存 ${r.cached} token` : '', r.reprocess ? '缓存未命中，整段提示词重算' : '',
-      r.tpotMs ? `每 token ${r.tpotMs.toFixed(0)} ms` : '', r.cpuJ != null ? `CPU ${fJ(r.cpuJ)} · GPU ${fJ(r.gpuJ)}` : ''].filter(Boolean).join('\n');
+    const [status, cls] = statusOf(r);
+    const eff = r.energyJ > 0 && r.decoded != null ? r.decoded / r.energyJ : null;
+    const source = r.src === 'test' ? tr('Test Flight', '试飞') : tr('External', '外部');
+    const tip = [
+      r.src === 'runner'
+        ? r.exact ? tr('External request · Timing from runner logs', '外部请求 · 计时数据来自推理进程日志')
+          : tr('External request · Estimated from sampled telemetry', '外部请求 · 由采样估算')
+        : tr('Benchmark · Final counters from Ollama', '试飞 · 最终计数由 Ollama 返回'),
+      r.cached ? tr('{0} cached tokens reused', '复用 {0} 个缓存 token', r.cached) : '',
+      r.reprocess ? tr('Cache miss; full prompt reprocessed', '缓存未命中，已重新处理全部提示词') : '',
+      r.tpotMs ? tr('{0} ms/token', '每 token {0} ms', r.tpotMs.toFixed(0)) : '',
+      r.cpuJ != null || r.gpuJ != null ? `CPU ${fJ(r.cpuJ)} · GPU ${fJ(r.gpuJ)}` : '',
+    ].filter(Boolean).join('\n');
     return `<tr title="${esc(tip)}">
-      <td>${fTime(r.start)}</td>
-      <td class="src-${r.src}">${r.src === 'test' ? '试飞' : '外部'}</td>
+      <td>${fTime(r.start)}</td><td class="src-${r.src}">${source}</td><td class="log-model" title="${esc(r.model ?? '—')}">${esc(r.model ?? '—')}</td>
       <td>${fNum(r.promptTokens)}</td><td>${fNum(r.decoded)}</td>
       <td>${fSec(r.ttft)}</td><td>${fTps(r.ppRate)}</td><td class="hi">${fTps(r.tgRate)}</td>
-      <td>${fSec(r.runnerMs != null ? r.runnerMs / 1000 : r.total)}</td><td>${r.load != null && r.load >= 0.5 ? fSec(r.load) : ''}</td>
-      <td>${fJ(r.energyJ)}</td><td>${fEff(eff)}</td><td class="${cls}">${st}</td>
+      <td>${fSec(r.total ?? (r.runnerMs != null ? r.runnerMs / 1000 : null))}</td><td>${fSec(r.load)}</td>
+      <td>${fJ(r.energyJ)}</td><td>${fEff(eff)}</td><td class="${cls}">${status}</td>
     </tr>`;
-  }).join('') : `<tr><td colspan="12" class="empty" style="text-align:center">暂无记录 · 终端聊天、其他程序调用或点「起飞」都会记在这里</td></tr>`;
+  }).join('') : `<tr><td colspan="13" class="empty">${empty}</td></tr>`;
 }
-$('#log-clear').onclick = () => {
-  flights = []; saveFlights(); logKey = null; updateLog();
-  if (MODE === 'live') fetch('/api/flights', { method: 'DELETE' }).catch(() => {});
+$('#log-search').oninput = () => { logKey = null; updateLog(); };
+$('#log-source').onchange = () => { logKey = null; updateLog(); };
+$('#log-clear').onclick = async () => {
+  if (MODE !== 'live' || !window.confirm(tr('Clear saved benchmark records?', '要清空已保存的基准测试记录吗？'))) return;
+  const button = $('#log-clear');
+  button.disabled = true;
+  try {
+    if (useServerFlights) {
+      const response = await fetch('/api/flights', { method: 'DELETE' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    }
+    flights = [];
+    saveFlights();
+    logKey = null;
+    updateLog();
+    setActionStatus(() => tr('Benchmark records cleared.', '已清空基准测试记录。'));
+  } catch (error) {
+    setActionStatus(() => tr('Could not clear benchmark records ({0}).', '无法清空基准测试记录（{0}）。', error.message), true);
+  } finally {
+    button.disabled = false;
+  }
 };
 $('#log-csv').onclick = () => {
-  const head = '时间,来源,模型,输入token,输出token,首字延迟_秒,预填_tok每秒,解码_tok每秒,加载_秒,完整耗时_秒,能耗_焦耳,CPU能耗_焦耳,GPU能耗_焦耳,能效_tok每焦耳,截断,冷启动';
-  const n = (v, d) => v == null || !isFinite(v) ? '' : v.toFixed(d);
-  const lines = logEntries().map((r) => [new Date(r.start).toISOString(), r.src === 'test' ? '试飞' : '外部', r.model ?? '', r.promptTokens ?? '', r.decoded ?? '',
-    n(r.ttft, 3), n(r.ppRate, 2), n(r.tgRate, 2), n(r.load, 3), n(r.runnerMs != null ? r.runnerMs / 1000 : r.total, 3),
-    n(r.energyJ, 1), n(r.cpuJ, 1), n(r.gpuJ, 1), n(r.energyJ && r.decoded ? r.decoded / r.energyJ : null, 4), r.truncated ? 1 : 0, r.cold ? 1 : 0].join(','));
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\uFEFF' + head + '\n' + lines.join('\n')], { type: 'text/csv' }));
-  a.download = `ollama-飞行记录-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const head = 'time,source,model,input_tokens,output_tokens,ttft_sec,prefill_tok_s,decode_tok_s,load_sec,total_sec,energy_j,cpu_j,gpu_j,efficiency_tok_j,truncated,cold_start';
+  const n = (value, digits) => Number.isFinite(value) ? value.toFixed(digits) : '';
+  const csvField = (value) => '"' + String(value).replace(/^\s*[=+@-]/, (match) => "'" + match).replace(/"/g, '""') + '"';
+  const lines = logEntries().map((r) => [
+    new Date(r.start).toISOString(), r.src, csvField(r.model ?? ''), r.promptTokens ?? '', r.decoded ?? '',
+    n(r.ttft, 3), n(r.ppRate, 2), n(r.tgRate, 2), n(r.load, 3), n(r.total ?? (r.runnerMs != null ? r.runnerMs / 1000 : null), 3),
+    n(r.energyJ, 1), n(r.cpuJ, 1), n(r.gpuJ, 1), n(r.energyJ > 0 && r.decoded != null ? r.decoded / r.energyJ : null, 4),
+    r.truncated ? 1 : 0, r.cold ? 1 : 0,
+  ].join(','));
+  downloadBlob(new Blob(['\uFEFF' + head + '\r\n' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), `ollama-flight-log-${dayStamp()}.csv`);
 };
 
 // ---------------------------------------------------------------- targets + smoothing
 function setTargets(d) {
   const now = performance.now();
   const g = d.gpu;
-  T.tps = d.tps;
+  T.tps = d.tps ?? 0;
   T.gpu = g?.util ?? 0;
   T.memUtil = g?.memUtil ?? 0;
   T.cpu = d.win?.cpu?.total ?? 0;
   T.vram = g?.memUsed ?? 0;
-  T.ctx = d.ctxUsed;
+  T.ctx = d.ctxUsed ?? 0;
   T.temp = g?.temp ?? 0;
   T.pwr = d.gpuPwr ?? 0;
   T.cpuPwr = d.cpuPwr ?? 0;
@@ -1010,11 +1606,11 @@ function setTargets(d) {
   cpuPwrPeak = Math.max(cpuPwrPeak, d.cpuPwr ?? 0);
   const dt = (now - prev.t) / 1000;
   if (prev.t && dt > 0.05) {
-    T.trend = clamp((d.tps - prev.tps) / dt, -20, 20);
+    T.trend = clamp((T.tps - prev.tps) / dt, -20, 20);
     T.fpx = clamp(T.trend * 6, -60, 60);
     T.fpy = clamp(-(T.gpu - prev.gpu) / dt * 0.8, -40, 40);
   }
-  prev.t = now; prev.tps = d.tps; prev.gpu = T.gpu;
+  prev.t = now; prev.tps = T.tps; prev.gpu = T.gpu;
 }
 
 // ---------------------------------------------------------------- canvas plumbing
@@ -1091,7 +1687,7 @@ function drawHud(now) {
   line(g, fx - fr * 3, fy, fx - fr, fy); line(g, fx + fr, fy, fx + fr * 3, fy); line(g, fx, fy - fr, fx, fy - fr * 2.2);
 
   // bank scale (CPU vs GPU load)
-  const R = h * 0.31;
+  const R = Math.min(h * 0.31, w * 0.35);
   g.lineWidth = 1.3;
   for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
     const r = a * Math.PI / 180, len = a % 30 === 0 ? fs * 0.9 : fs * 0.5;
@@ -1110,16 +1706,21 @@ function drawHud(now) {
   glow(g, C.hud, 5);
 
   // context tape (heading)
-  const nCtx = d?.nCtx || 4096;
-  hTape(g, cx, h * 0.035, w * 0.44, S.ctx, nCtx, fs, big, !!d?.runner);
+  if (d?.nCtx > 0) {
+    hTape(g, cx, h * 0.035, w * 0.44, S.ctx, d.nCtx, fs, big, d.ctxUsed != null);
+  } else {
+    g.font = `${fs}px ${MONO}`;
+    g.fillStyle = C.muted;
+    text(g, tr('Context unavailable', '上下文数据不可用'), cx, h * 0.07, 'center');
+  }
 
   // speed tape: decode tok/s
   const tapeH = h * 0.44;
   const peak = Math.max(d?.runner?.peak ?? 0, ...flights.slice(0, 10).map((f) => f.tgRate ?? 0));
   vTape(g, {
     x: cx - tx, yc: cy, H: tapeH, value: S.tps, pxPer: tapeH / 30, minor: 1, major: 5, side: 'left', fs, big,
-    fmt: (v) => v.toFixed(1), label: (v) => String(v), min: 0,
-    title: '解码速度', sub: 'tok/s', foot: `峰值 ${fTps(peak)}`,
+    fmt: (v) => d?.tps == null ? '—' : v.toFixed(1), label: (v) => String(v), min: 0,
+    title: tr("Decode", "解码"), sub: 'tok/s', foot: tr("Peak {0}", "峰值 {0}", fTps(peak)),
     bug: d?.last?.tgRate, trend: S.trend * 3,
   });
 
@@ -1127,14 +1728,14 @@ function drawHud(now) {
   const memTotal = d?.gpu?.memTotal ?? 8192;
   vTape(g, {
     x: cx + tx, yc: cy, H: tapeH, value: S.vram, pxPer: tapeH / (memTotal * 0.55), minor: 256, major: 1024, side: 'right', fs, big,
-    fmt: (v) => Math.round(v).toString(), label: (v) => (v / 1024) + 'G', min: 0, ceiling: memTotal,
-    title: '显存', sub: 'MiB', foot: `共 ${fNum(memTotal)}`,
+    fmt: (v) => d?.gpu?.memUsed == null ? '—' : Math.round(v).toString(), label: (v) => (v / 1024) + 'G', min: 0, ceiling: memTotal,
+    title: tr("GPU memory", "显存"), sub: 'MiB', foot: tr("Capacity {0}", "容量 {0}", fNum(d?.gpu?.memTotal)),
     bug: d?.model ? d.model.size_vram / MiB : null,
   });
 
   // phase annunciation + live request
-  const ph = PHASES[d?.phase ?? 'PARKED'];
-  const blink = (d?.phase === 'SPOOLUP' || d?.phase === 'NOLINK') && Math.floor(now / 400) % 2 === 0;
+  const ph = phaseInfo(d?.phase ?? 'PARKED');
+  const blink = !reducedMotion.matches && d?.phase === 'SPOOLUP' && Math.floor(now / 400) % 2 === 0;
   if (!blink) {
     glow(g, ph[2], 8);
     g.font = `bold ${big * 1.15}px ${MONO}`;
@@ -1146,7 +1747,7 @@ function drawHud(now) {
   if (run?.processing && run.sortie) {
     g.font = `${fs * 0.9}px ${MONO}`; glow(g, C.text, 3);
     const input = run.task?.promptTokens ?? run.promptTokens;
-    text(g, `本次 输入 ${fNum(input)} · 输出 ${fNum(run.decoded)} · 已用 ${fClock((Date.now() - run.sortie.t0) / 1000)}`, cx, h * 0.83 + big * 1.9, 'center');
+    text(g, tr("Input {0} · Output {1} · Elapsed {2}", "本次 输入 {0} · 输出 {1} · 已用 {2}", fNum(input), fNum(run.decoded), fClock((Date.now() - run.sortie.t0) / 1000)), cx, h * 0.83 + big * 1.9, 'center');
   }
   glow(g, C.hud, 5);
 
@@ -1156,22 +1757,22 @@ function drawHud(now) {
   const lx = w * 0.03, rx = w * 0.97, by = h * 0.79, lh = fs * 1.35;
   glow(g, C.magenta, 6);
   g.font = `bold ${fs * 1.1}px ${MONO}`;
-  text(g, `总功耗 ${d?.totPwr != null ? Math.round(S.pwr + S.cpuPwr) : '—'} W`, lx, by, 'left');
+  text(g, tr("Measured {0} W", "实测功耗 {0} W", d?.totPwr != null ? Math.round(S.pwr + S.cpuPwr) : '—'), lx, by, 'left');
   g.font = `${fs}px ${MONO}`;
   glow(g, C.hud, 5);
-  text(g, `GPU ${gpu?.power != null ? Math.round(S.pwr) : '—'} W · CPU ${d?.cpuPwr != null ? Math.round(S.cpuPwr) : '—'} W`, lx, by + lh, 'left');
+  text(g, `GPU ${d?.gpuPwr != null ? Math.round(S.pwr) : '—'} W · CPU ${d?.cpuPwr != null ? Math.round(S.cpuPwr) : '—'} W`, lx, by + lh, 'left');
   const tempCol = (gpu?.temp ?? 0) >= 87 ? C.red : (gpu?.temp ?? 0) >= 80 ? C.amber : C.hud;
-  glow(g, tempCol, 5); text(g, `温度 ${gpu?.temp != null ? Math.round(S.temp) : '—'} °C`, lx, by + lh * 2, 'left'); glow(g, C.hud, 5);
-  text(g, `CPU ${S.cpu.toFixed(0)}% · 推理 ${S.rcores.toFixed(1)} 核`, lx, by + lh * 3, 'left');
+  glow(g, tempCol, 5); text(g, tr("Temp {0} °C", "温度 {0} °C", gpu?.temp != null ? Math.round(S.temp) : '—'), lx, by + lh * 2, 'left'); glow(g, C.hud, 5);
+  text(g, tr("CPU {0}% · Runner {1} cores", "CPU {0}% · 推理 {1} 核", S.cpu.toFixed(0), S.rcores.toFixed(1)), lx, by + lh * 3, 'left');
 
   const last = d?.last;
   const eff = last?.energyJ && last?.decoded ? last.decoded / last.energyJ : null;
-  text(g, `首字 ${fSec(last?.ttft)}`, rx, by, 'right');
-  text(g, `预填 ${fTps(last?.ppRate)} tok/s`, rx, by + lh, 'right');
-  text(g, `解码 ${fTps(last?.tgRate)} tok/s`, rx, by + lh * 2, 'right');
-  text(g, `能效 ${fEff(eff)} tok/J`, rx, by + lh * 3, 'right');
+  text(g, tr("TTFT {0}", "首 token {0}", fSec(last?.ttft)), rx, by, 'right');
+  text(g, tr("Prefill {0} tok/s", "预填 {0} tok/s", fTps(last?.ppRate)), rx, by + lh, 'right');
+  text(g, tr("Decode {0} tok/s", "解码 {0} tok/s", fTps(last?.tgRate)), rx, by + lh * 2, 'right');
+  text(g, tr("Efficiency {0} tok/J", "能效 {0} tok/J", fEff(eff)), rx, by + lh * 3, 'right');
   g.fillStyle = C.muted; g.shadowBlur = 0;
-  text(g, last ? `上次 ${last.src === 'test' ? '试飞' : '外部'} ${fTime(last.start)}` : '上次 —', rx, by + lh * 4, 'right');
+  text(g, last ? tr("Last {0} {1}", "上次 {0} {1}", last.src === 'test' ? tr("Test Flight", "试飞") : tr("External", "外部"), fTime(last.start)) : tr("Last —", "上次 —"), rx, by + lh * 4, 'right');
   glow(g, C.hud, 5);
 
   if (narrow) return;
@@ -1179,18 +1780,18 @@ function drawHud(now) {
   // top-left: model; top-right: keep-alive "fuel"
   const ty = h * 0.05;
   g.font = `${fs * 0.85}px ${MONO}`; g.fillStyle = C.muted; g.shadowBlur = 0;
-  text(g, '模型', lx, ty, 'left');
-  text(g, '驻留 · 到时自动卸载', rx, ty, 'right');
+  text(g, tr("Model", "模型"), lx, ty, 'left');
+  text(g, tr("Keep-alive", "驻留时间"), rx, ty, 'right');
   glow(g, C.hud, 5); g.font = `${fs}px ${MONO}`;
-  const name = d?.model?.name ?? '— 停机 —';
+  const name = d?.model?.name ?? tr("— Standby —", "— 停机 —");
   text(g, name.length > 24 ? name.slice(0, 23) + '…' : name, lx, ty + lh, 'left');
   if (hasModel) {
     const sh = d.gpuShare ?? 1;
     glow(g, sh < 0.995 ? C.amber : C.hud, 5);
-    text(g, d.layersGpu != null ? `GPU ${d.layersGpu} 层 / CPU ${d.layersCpu} 层` : `GPU ${(sh * 100).toFixed(0)}% / CPU ${((1 - sh) * 100).toFixed(0)}%`, lx, ty + lh * 2, 'left');
+    text(g, d.layersGpu != null ? tr("GPU {0} / CPU {1} layers", "GPU {0} 层 / CPU {1} 层", d.layersGpu, d.layersCpu) : `GPU ${(sh * 100).toFixed(0)}% / CPU ${((1 - sh) * 100).toFixed(0)}%`, lx, ty + lh * 2, 'left');
     glow(g, C.hud, 5);
     const ttl = d.ttl;
-    const fuelTxt = d.busy ? '使用中' : ttl === Infinity ? '永久' : ttl != null ? fClock(Math.max(0, ttl)) : '—';
+    const fuelTxt = d.busy ? tr("In use", "使用中") : ttl === Infinity ? tr("Indefinite", "永久") : ttl != null ? fClock(Math.max(0, ttl)) : '—';
     const low = !d.busy && ttl != null && ttl < 30;
     glow(g, low ? C.amber : C.hud, 5);
     text(g, fuelTxt, rx, ty + lh, 'right');
@@ -1200,7 +1801,7 @@ function drawHud(now) {
     glow(g, C.hud, 5);
   }
   g.font = `${fs * 0.75}px ${MONO}`; g.fillStyle = C.faint; g.shadowBlur = 0;
-  text(g, '俯仰 = GPU 利用率 · 横滚 = CPU 与 GPU 负载差', cx, h * 0.985, 'center', 'bottom');
+  text(g, tr("Pitch = GPU utilization · Bank = CPU/GPU utilization gap", "俯仰 = GPU 利用率 · 横滚 = CPU 与 GPU 负载差"), cx, h * 0.985, 'center', 'bottom');
 }
 
 function vTape(g, o) {
@@ -1252,7 +1853,7 @@ function vTape(g, o) {
   const bw = fs * 5.2, bh = big * 1.35;
   const bx = side === 'left' ? x - fs * 1.1 - bw : x + fs * 1.1;
   g.save();
-  g.fillStyle = 'rgba(1,6,4,0.92)'; g.shadowBlur = 0;
+  g.fillStyle = C.bg; g.shadowBlur = 0;
   g.fillRect(bx, yc - bh / 2, bw, bh);
   glow(g, C.hud, 6);
   g.lineWidth = 1.6;
@@ -1291,14 +1892,14 @@ function hTape(g, cx, y, W, value, nCtx, fs, big, live) {
     const isMajor = Math.abs(v / major - Math.round(v / major)) < 1e-6;
     if (out) glow(g, C.red, 4);
     line(g, x, base, x, base - (isMajor ? fs * 0.9 : fs * 0.45));
-    if (isMajor && !out) text(g, v >= 1024 ? (v / 1024) + 'K' : String(v), x, base - fs * 1.6, 'center');
+    if (isMajor && !out && Math.abs(x - cx) < W / 2 - fs * 1.6) text(g, v >= 1024 ? (v / 1024) + 'K' : String(v), x, base - fs * 1.6, 'center');
     if (out) glow(g, C.hud, 5);
   }
   g.restore();
   g.save();
   if (!live) g.globalAlpha = 0.45;
   const bw = fs * 6.5, bh = big * 1.2, by = base + fs * 0.4;
-  g.fillStyle = 'rgba(1,6,4,0.92)'; g.shadowBlur = 0;
+  g.fillStyle = C.bg; g.shadowBlur = 0;
   g.fillRect(cx - bw / 2, by, bw, bh);
   const frac = value / nCtx;
   glow(g, frac >= 0.98 ? C.red : frac >= 0.85 ? C.amber : C.hud, 6);
@@ -1306,10 +1907,10 @@ function hTape(g, cx, y, W, value, nCtx, fs, big, live) {
   g.beginPath(); g.moveTo(cx, base + 1); g.lineTo(cx - fs * 0.5, by); g.lineTo(cx - bw / 2, by); g.lineTo(cx - bw / 2, by + bh);
   g.lineTo(cx + bw / 2, by + bh); g.lineTo(cx + bw / 2, by); g.lineTo(cx + fs * 0.5, by); g.closePath(); g.stroke();
   g.font = `bold ${big * 0.9}px ${MONO}`;
-  text(g, Math.round(value).toString(), cx, by + bh / 2, 'center');
+  text(g, live ? Math.round(value).toString() : '—', cx, by + bh / 2, 'center');
   g.font = `${fs * 0.85}px ${MONO}`; g.fillStyle = C.muted; g.shadowBlur = 0;
-  text(g, '上下文', cx - bw / 2 - fs * 0.8, by + bh / 2, 'right');
-  text(g, `/ ${fNum(nCtx)} · 剩 ${fNum(Math.max(0, nCtx - Math.round(value)))}`, cx + bw / 2 + fs * 0.8, by + bh / 2, 'left');
+  text(g, tr("Context", "上下文"), cx - bw / 2 - fs * 0.8, by + bh / 2, 'right');
+  text(g, tr("/ {0} · {1} left", "/ {0} · 剩 {1}", fNum(nCtx), live ? fNum(Math.max(0, nCtx - Math.round(value))) : '—'), cx + bw / 2 + fs * 0.8, by + bh / 2, 'left');
   g.restore();
   glow(g, C.hud, 5);
 }
@@ -1321,7 +1922,7 @@ function dial(g, x, y, r, v, o) {
   g.save();
   g.lineWidth = 2;
   g.shadowBlur = 0;
-  g.strokeStyle = 'rgba(93,255,168,0.12)';
+  g.strokeStyle = C.line;
   g.beginPath(); g.arc(x, y, r, a0, a1); g.stroke();
   if (o.amber != null) { g.strokeStyle = C.amber; g.beginPath(); g.arc(x, y, r, ang(o.amber), ang(o.red ?? o.max)); g.stroke(); }
   if (o.red != null) { g.strokeStyle = C.red; g.beginPath(); g.arc(x, y, r, ang(o.red), a1); g.stroke(); }
@@ -1351,7 +1952,9 @@ function dial(g, x, y, r, v, o) {
   text(g, o.unit, x, y + r * 0.82, 'center');
   g.fillStyle = C.text;
   g.font = `${clamp(r * 0.27, 10, 13)}px ${MONO}`;
-  text(g, o.label, x, y + r + fs * 0.6, 'center');
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(o.label, x, y + r + fs * 0.6, r * 2.6);
   g.restore();
 }
 
@@ -1367,10 +1970,10 @@ function drawCores() {
   const { g, w, h } = surface('cores');
   const cores = D?.win?.cpu?.cores ?? [];
   g.font = `11px ${MONO}`; g.fillStyle = C.muted;
-  text(g, `逻辑核心 ×${cores.length || '—'}${D?.win?.cpu?.mhz ? ` · ${fNum(D.win.cpu.mhz)} MHz` : ''}`, 0, 6, 'left');
+  text(g, tr("Logical cores ×{0}{1}", "逻辑核心 ×{0}{1}", cores.length || '—', D?.win?.cpu?.mhz ? ` · ${fNum(D.win.cpu.mhz)} MHz` : ''), 0, 6, 'left');
   if (!cores.length) return;
   const top = 14, bh = h - top - 1, gap = 2;
-  const bw = (w - gap * (cores.length - 1)) / cores.length;
+  const bw = Math.max(0.5, (w - gap * (cores.length - 1)) / cores.length);
   cores.forEach((v, i) => {
     const x = i * (bw + gap);
     g.fillStyle = 'rgba(93,255,168,0.07)';
@@ -1386,7 +1989,10 @@ function drawCores() {
 // ---------------------------------------------------------------- radar (strip charts)
 document.querySelectorAll('#radar-osb button').forEach((b) => b.onclick = () => {
   radarWindow = +b.dataset.w;
-  document.querySelectorAll('#radar-osb button').forEach((x) => x.classList.toggle('on', x === b));
+  for (const button of document.querySelectorAll('#radar-osb button')) {
+    button.classList.toggle('on', button === b);
+    button.setAttribute('aria-pressed', String(button === b));
+  }
 });
 
 function drawRadar() {
@@ -1394,16 +2000,16 @@ function drawRadar() {
   if (w < 10 || h < 40) return;
   const now = Date.now(), W = radarWindow * 1000;
   const pts = hist.filter((p) => p.t >= now - W - 2000);
-  const memTotal = D?.gpu?.memTotal ?? 8192;
+  const memTotal = D?.s.gpus?.[0]?.memTotal || Math.max(1024, ...pts.map((sample) => sample.vram ?? 0)) * 1.05;
   const maxTps = Math.max(10, ...pts.map((p) => p.tps ?? 0)) * 1.15;
   const maxPwr = Math.max(100, ...pts.map((p) => p.totPwr ?? 0)) * 1.1;
   const maxHard = Math.max(2000, ...pts.map((p) => p.hard ?? 0)) * 1.1;
   const lanes = [
-    { title: '解码 tok/s', series: [{ k: 'tps', c: C.hud, max: maxTps, fmt: (v) => v.toFixed(1) }] },
-    { title: '负载 %', series: [{ k: 'gpu', c: C.cyan, max: 100, name: 'GPU', fmt: (v) => v.toFixed(0) + '%' }, { k: 'memUtil', c: C.hud, max: 100, name: '显存控制', fmt: (v) => v.toFixed(0) + '%' }, { k: 'cpu', c: C.amber, max: 100, name: 'CPU', fmt: (v) => v.toFixed(0) + '%' }] },
-    { title: '存储', series: [{ k: 'vram', c: C.hud, max: memTotal, name: '显存', fmt: (v) => (v / 1024).toFixed(2) + 'G' }, { k: 'ram', c: C.amber, max: 100, name: '内存', fmt: (v) => v.toFixed(0) + '%' }] },
-    { title: '功耗 W', series: [{ k: 'totPwr', c: C.magenta, max: maxPwr, name: '总', fmt: (v) => v.toFixed(0) }, { k: 'pwr', c: C.cyan, max: maxPwr, name: 'GPU', fmt: (v) => v.toFixed(0) }, { k: 'cpuPwr', c: C.amber, max: maxPwr, name: 'CPU', fmt: (v) => v.toFixed(0) }] },
-    { title: '硬缺页 · 温度', series: [{ k: 'hard', c: C.red, max: maxHard, name: '硬缺页', fmt: (v) => fNum(Math.round(v)) + '/秒' }, { k: 'temp', c: C.amber, max: 100, name: '温度', fmt: (v) => v.toFixed(0) + '°' }] },
+    { title: tr("Decode tok/s", "解码 tok/s"), series: [{ k: 'tps', c: C.hud, max: maxTps, fmt: (v) => v.toFixed(1) }] },
+    { title: tr("Utilization %", "负载 %"), series: [{ k: 'gpu', c: C.cyan, max: 100, name: 'GPU', fmt: (v) => v.toFixed(0) + '%' }, { k: 'memUtil', c: C.hud, max: 100, name: tr("Mem ctl", "显存控制"), fmt: (v) => v.toFixed(0) + '%' }, { k: 'cpu', c: C.amber, max: 100, name: 'CPU', fmt: (v) => v.toFixed(0) + '%' }] },
+    { title: tr("Memory", "内存与显存"), series: [{ k: 'vram', c: C.hud, max: memTotal, name: tr("GPU memory", "显存"), fmt: (v) => (v / 1024).toFixed(2) + 'G' }, { k: 'ram', c: C.amber, max: 100, name: tr("Memory", "内存"), fmt: (v) => v.toFixed(0) + '%' }] },
+    { title: tr("Power (W)", "功耗 W"), series: [{ k: 'totPwr', c: C.magenta, max: maxPwr, name: tr("Total", "总"), fmt: (v) => v.toFixed(0) }, { k: 'pwr', c: C.cyan, max: maxPwr, name: 'GPU', fmt: (v) => v.toFixed(0) }, { k: 'cpuPwr', c: C.amber, max: maxPwr, name: 'CPU', fmt: (v) => v.toFixed(0) }] },
+    { title: tr("Hard faults · Temp", "硬缺页 · 温度"), series: [{ k: 'hard', c: C.red, max: maxHard, name: tr("Faults", "硬缺页"), fmt: (v) => fNum(Math.round(v)) + tr("/s", "/秒") }, { k: 'temp', c: C.amber, max: 100, name: tr("Temperature", "温度"), fmt: (v) => v.toFixed(0) + '°' }] },
   ];
   const axisH = 14, laneGap = 5;
   const laneH = (h - axisH - laneGap * (lanes.length - 1)) / lanes.length;
@@ -1412,7 +2018,7 @@ function drawRadar() {
   lanes.forEach((lane, li) => {
     const y0 = li * (laneH + laneGap);
     g.shadowBlur = 0;
-    g.strokeStyle = 'rgba(93,255,168,0.1)'; g.lineWidth = 1;
+    g.strokeStyle = C.line; g.lineWidth = 1;
     g.strokeRect(0.5, y0 + 0.5, w - 1, laneH - 1);
     g.setLineDash([2, 4]);
     for (let q = 1; q < 4; q++) line(g, 0, y0 + laneH * q / 4, w, y0 + laneH * q / 4);
@@ -1444,37 +2050,38 @@ function drawRadar() {
   });
   g.shadowBlur = 0; g.fillStyle = C.muted;
   const yA = h - 3;
-  const lbl = (s) => s >= 60 ? `-${s / 60}分` : `-${s}秒`;
+  const lbl = (s) => s >= 60 ? tr("-{0}m", "-{0}分", s / 60) : tr("-{0}s", "-{0}秒", s);
   text(g, lbl(radarWindow), 2, yA, 'left', 'bottom');
   text(g, lbl(radarWindow / 2), w / 2, yA, 'center', 'bottom');
-  text(g, '现在', w - 2, yA, 'right', 'bottom');
+  text(g, tr("Now", "现在"), w - 2, yA, 'right', 'bottom');
 }
 
 // ---------------------------------------------------------------- render loop
 // Capped at ~30 fps (charts at ~4 fps) so the cockpit itself barely loads the GPU it is measuring.
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let lastFrame = performance.now(), lastSlow = 0;
 function frame(now) {
   if (now - lastFrame < 31) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.25, (now - lastFrame) / 1000);
   lastFrame = now;
-  const a = 1 - Math.exp(-dt / 0.28);
+  const a = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / 0.28);
   for (const key in T) S[key] += (T[key] - S[key]) * a;
   try {
     drawHud(now);
     const g = D?.gpu;
     drawDials('gpu-dials', [
-      { label: '计算利用率', unit: '%', v: g ? S.gpu : null, min: 0, max: 100, fmt: (v) => v.toFixed(0), color: C.cyan },
-      { label: '显存控制器', unit: '%', v: g ? S.memUtil : null, min: 0, max: 100, fmt: (v) => v.toFixed(0) },
-      { label: '温度', unit: '°C', v: g ? S.temp : null, min: 20, max: 100, amber: 80, red: 87, fmt: (v) => v.toFixed(0) },
-      { label: 'GPU 功耗', unit: `W / ${g?.powerLimit ?? '—'}`, v: g ? S.pwr : null, min: 0, max: g?.powerLimit ?? 300, amber: (g?.powerLimit ?? 300) * 0.9, fmt: (v) => v.toFixed(0), color: C.magenta },
+      { label: tr("GPU load", "GPU 负载"), unit: '%', v: g?.util != null ? S.gpu : null, min: 0, max: 100, fmt: (v) => v.toFixed(0), color: C.cyan },
+      { label: tr("Mem ctl", "显存控制器"), unit: '%', v: g?.memUtil != null ? S.memUtil : null, min: 0, max: 100, fmt: (v) => v.toFixed(0) },
+      { label: tr("Temperature", "温度"), unit: '°C', v: g?.temp != null ? S.temp : null, min: 20, max: 100, amber: 80, red: 87, fmt: (v) => v.toFixed(0) },
+      { label: tr("GPU power", "GPU 功耗"), unit: `W / ${g?.powerLimit ?? '—'}`, v: g?.power != null ? g.power : null, min: 0, max: g?.powerLimit ?? 300, amber: (g?.powerLimit ?? 300) * 0.9, fmt: (v) => v.toFixed(0), color: C.magenta },
     ]);
     const L = D?.logical ?? 16;
     const cpuMax = Math.max(150, Math.ceil(cpuPwrPeak * 1.25 / 50) * 50);
     drawDials('sys-dials', [
-      { label: 'CPU 占用', unit: '%', v: D?.win ? S.cpu : null, min: 0, max: 100, amber: 85, red: 97, fmt: (v) => v.toFixed(0), color: C.amber },
-      { label: 'CPU 功耗', unit: `W / ${cpuMax}`, v: D?.cpuPwr != null ? S.cpuPwr : null, min: 0, max: cpuMax, fmt: (v) => v.toFixed(0), color: C.magenta },
-      { label: '内存', unit: '%', v: D?.win ? S.ram : null, min: 0, max: 100, amber: 90, red: 97, fmt: (v) => v.toFixed(0) },
-      { label: '推理核心', unit: `核 / ${L}`, v: D?.rproc ? S.rcores : null, min: 0, max: L, fmt: (v) => v.toFixed(1) },
+      { label: tr("CPU use", "CPU 占用"), unit: '%', v: D?.win ? S.cpu : null, min: 0, max: 100, amber: 85, red: 97, fmt: (v) => v.toFixed(0), color: C.amber },
+      { label: tr("CPU power", "CPU 功耗"), unit: `W / ${cpuMax}`, v: D?.cpuPwr != null ? S.cpuPwr : null, min: 0, max: cpuMax, fmt: (v) => v.toFixed(0), color: C.magenta },
+      { label: tr("Memory", "内存"), unit: '%', v: D?.memUsedPct != null ? S.ram : null, min: 0, max: 100, amber: 90, red: 97, fmt: (v) => v.toFixed(0) },
+      { label: tr("Runner cores", "推理核心"), unit: tr("cores / {0}", "核 / {0}", L), v: D?.rproc ? S.rcores : null, min: 0, max: L, fmt: (v) => v.toFixed(1) },
     ]);
     drawCores();
     if (now - lastSlow > 250) { lastSlow = now; drawRadar(); drawLayers(); }
@@ -1485,247 +2092,357 @@ requestAnimationFrame(frame);
 
 // ---------------------------------------------------------------- test flight
 const PRESETS = {
-  sprint: { prompt: '用一句话解释什么是量子纠缠。', max: 128 },
-  cruise: { prompt: '请分步骤解释喷气式发动机的工作原理，大约 300 字。', max: 512 },
-  code: { prompt: '写一个 Python 函数，判断字符串是否为回文（忽略大小写和标点），附带文档字符串和三个 pytest 测试。', max: 400 },
+  sprint: { prompt: () => tr('Explain quantum entanglement in one sentence.', '用一句话解释什么是量子纠缠。'), max: 128 },
+  cruise: { prompt: () => tr('Explain how a jet engine works step by step in about 300 words.', '请分步骤解释喷气式发动机的工作原理，约 300 字。'), max: 512 },
+  code: { prompt: () => tr('Write a Python function that checks whether a string is a palindrome, ignoring case and punctuation. Include a docstring and three pytest tests.', '写一个 Python 函数，判断字符串是否为回文（忽略大小写和标点），附带文档字符串和三个 pytest 测试。'), max: 400 },
   prefill: {
-    prompt: Array.from({ length: 14 }, (_, i) => `Section ${i + 1}. The development of the jet engine transformed aviation in the twentieth century. ` +
+    prompt: () => Array.from({ length: 14 }, (_, i) => `Section ${i + 1}. The development of the jet engine transformed aviation in the twentieth century. ` +
       'Early turbojets, built independently by Frank Whittle in Britain and Hans von Ohain in Germany, compressed incoming air, mixed it with fuel, ' +
       'and expanded the hot exhaust through a turbine that drove the compressor. Later turbofans added a large fan that moves extra air around the core, ' +
       'raising efficiency and lowering noise. Modern fighters pair afterburning turbofans with digital engine control, while airliners rely on high-bypass designs.')
-      .join('\n\n') + '\n\n请用一句中文概括以上所有段落。',
+      .join('\n\n') + tr('\n\nSummarize all sections in one English sentence.', '\n\n请用一句中文概括以上各段。'),
     max: 64,
   },
 };
-document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => {
-  const p = PRESETS[b.dataset.preset];
-  $('#tf-prompt').value = p.prompt;
-  $('#tf-max').value = p.max;
+let activePreset = 'sprint';
+function applyPreset(key, resetCap) {
+  activePreset = key;
+  $('#tf-prompt').value = PRESETS[key].prompt();
+  if (resetCap) $('#tf-max').value = PRESETS[key].max;
+  for (const button of document.querySelectorAll('[data-preset]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.preset === key));
+  }
+}
+document.querySelectorAll('[data-preset]').forEach((button) => {
+  button.onclick = () => applyPreset(button.dataset.preset, true);
 });
-$('#tf-prompt').value = PRESETS.sprint.prompt;
-$('#tf-max').value = PRESETS.sprint.max;
+$('#tf-prompt').oninput = () => {
+  activePreset = null;
+  document.querySelectorAll('[data-preset]').forEach((button) => button.setAttribute('aria-pressed', 'false'));
+};
+applyPreset(activePreset, true);
+
+let modelsAvailable = false, modelsLoaded = false, modelsLoading = false, previousLink = false;
+function renderModelPlaceholder() {
+  const select = $('#tf-model');
+  if (select.value) return;
+  const text = modelsLoading
+    ? tr('Loading models…', '正在加载模型列表…')
+    : !D?.link.ok ? tr('Ollama disconnected', 'Ollama 未连接')
+    : modelsLoaded ? tr('No installed models', '尚未安装模型')
+    : tr('Models unavailable', '模型列表不可用');
+  select.replaceChildren(new Option(text, ''));
+}
+
+function renderModelControls() {
+  const connected = MODE === 'live' && !streamLost && !!D?.link.ok;
+  $('#tf-go').disabled = !connected || !modelsAvailable || flight.active;
+  $('#tf-abort').disabled = !flight.active;
+  $('#tf-refresh').disabled = !connected || modelsLoading || flight.active;
+}
 
 async function loadModelList() {
+  if (MODE !== 'live' || modelsLoading) return;
+  modelsLoading = true;
+  renderModelPlaceholder();
+  renderModelControls();
   try {
-    const t = await fetch('/ollama/api/tags').then((r) => r.json());
-    const names = (t.models ?? []).map((m) => m.name).sort();
-    const sel = $('#tf-model');
-    const keep = sel.value || D?.model?.name || names.find((n) => n.startsWith('gemma4')) || names[0];
-    sel.innerHTML = names.map((n) => `<option ${n === keep ? 'selected' : ''}>${esc(n)}</option>`).join('');
-  } catch { setTimeout(loadModelList, 3000); }
+    const tags = await fetchJson('/ollama/api/tags', { signal: AbortSignal.timeout(5000) });
+    if (MODE !== 'live') return;
+    const names = [...new Set((tags.models ?? []).map((model) => model.name ?? model.model).filter(Boolean))].sort();
+    const el = $('#tf-model');
+    const selected = names.includes(el.value) ? el.value : names.includes(D?.model?.name) ? D.model.name : names[0];
+    el.replaceChildren(...names.map((name) => new Option(name, name, false, name === selected)));
+    modelsLoaded = true;
+    modelsAvailable = names.length > 0;
+  } catch (error) {
+    modelsLoaded = false;
+    if (previousLink) setStatus(() => tr('Model list unavailable. Try Refresh.', '模型列表不可用，请尝试刷新。'));
+  } finally {
+    modelsLoading = false;
+    renderModelPlaceholder();
+    renderModelControls();
+  }
 }
+$('#tf-refresh').onclick = loadModelList;
 
 const out = $('#tf-out');
-function outAppend(textStr, cls) {
+function outAppend(text, kind) {
   const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
   let last = out.lastChild;
-  if (!last || last.className !== (cls ?? '')) { last = document.createElement('span'); last.className = cls ?? ''; out.appendChild(last); }
-  last.textContent += textStr;
+  if (!last || last.className !== (kind ?? '')) {
+    last = document.createElement('span');
+    last.className = kind ?? '';
+    out.append(last);
+  }
+  last.textContent += text;
   if (atBottom) out.scrollTop = out.scrollHeight;
 }
-function setStatus(s) { $('#tf-status').textContent = s; }
+
+let statusText = () => label('ready'), statsRecord = {};
+function renderStatus() {
+  const status = $('#tf-status');
+  const message = statusText();
+  if (status.textContent !== message) status.textContent = message;
+}
+function setStatus(format) {
+  statusText = format;
+  renderStatus();
+}
 function setStats(r) {
+  statsRecord = r;
   $('#st-ttft').textContent = fSec(r.ttft);
   $('#st-pp').textContent = fTps(r.ppRate);
   $('#st-tg').textContent = fTps(r.tgRate);
-  $('#st-load').textContent = r.load != null ? fSec(r.load) : '—';
-  $('#st-tok').textContent = r.promptTokens != null ? `${r.promptTokens} / ${r.decoded}` : '—';
+  $('#st-load').textContent = fSec(r.load);
+  $('#st-tok').textContent = r.promptTokens != null || r.decoded != null ? `${fNum(r.promptTokens)} / ${fNum(r.decoded)}` : '—';
   $('#st-total').textContent = fSec(r.total);
   $('#st-energy').textContent = fJ(r.energyJ);
-  $('#st-eff').textContent = r.energyJ && r.decoded ? fEff(r.decoded / r.energyJ) : '—';
+  $('#st-eff').textContent = r.energyJ > 0 && r.decoded != null ? fEff(r.decoded / r.energyJ) : '—';
 }
 
-async function waitUnloaded(model, timeoutMs = 20000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const ps = await fetch('/ollama/api/ps').then((r) => r.json()).catch(() => ({ models: [] }));
-    if (!(ps.models ?? []).some((m) => m.name === model)) return true;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  return false;
+async function generate(body, signal) {
+  const response = await fetch('/ollama/api/generate', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status} · ${(await response.text()).slice(0, 1000)}`);
+  return response;
 }
+
+async function waitUnloaded(model, signal) {
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+    const ps = await fetchJson('/ollama/api/ps', { signal: requestSignal });
+    if (!(ps.models ?? []).some((m) => (m.name ?? m.model) === model)) return;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    signal.throwIfAborted();
+  }
+  throw new Error(tr('The model did not unload within 20 seconds.', '模型在 20 秒内未完成卸载。'));
+}
+
+async function streamFlight(res) {
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '', final;
+  function consume(line) {
+    if (!line.trim()) return;
+    const chunk = JSON.parse(line);
+    if (chunk.error) throw new Error(chunk.error);
+    if (chunk.thinking || chunk.response) {
+      const now = performance.now();
+      flight.tFirst ??= now;
+      flight.tokens++;
+      const elapsed = (now - flight.t0) / 1000;
+      const ttft = (flight.tFirst - flight.t0) / 1000;
+      if (chunk.thinking) outAppend(chunk.thinking, 'think');
+      if (chunk.response) outAppend(chunk.response);
+      setStatus(() => tr('Streaming · {0} chunks · {1}', '流式生成 · {0} 个数据块 · {1}', flight.tokens, fSec(elapsed)));
+      $('#st-ttft').textContent = fSec(ttft);
+    }
+    if (chunk.done) final = chunk;
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      if (buffer.length > 8_000_000) throw new Error(tr('The response exceeded the stream buffer limit.', '响应超出流式缓冲区上限。'));
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) consume(line);
+    }
+    consume(buffer);
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  if (!final) throw new Error(tr('The stream ended without final Ollama statistics.', '响应流已结束，未收到 Ollama 的最终统计。'));
+  return final;
+}
+
+const perSecond = (count, ns) => Number.isFinite(count) && ns > 0 ? count / (ns / 1e9) : null;
+const elapsedSeconds = (ns) => Number.isFinite(ns) ? ns / 1e9 : null;
+const energyUsed = (start, end) => Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
 
 $('#tf-go').onclick = async () => {
-  if (flight.active) return;
-  const model = $('#tf-model').value;
-  const prompt = $('#tf-prompt').value.trim();
-  if (!model || !prompt) { setStatus('需要选模型并填写提示词'); return; }
+  if (flight.active || MODE !== 'live' || !D?.link.ok || streamLost) return;
+  const model = $('#tf-model').value, prompt = $('#tf-prompt').value.trim();
+  if (!model || !prompt) { setStatus(() => tr('Select a model and enter a prompt.', '请选择模型并填写提示词。')); return; }
   const think = $('#tf-think').value;
   const ctx = $('#tf-ctx').value;
   const cold = $('#tf-cold').checked;
-  const max = Math.max(1, +$('#tf-max').value || 256);
-  const body = { model, prompt, stream: true, options: { num_predict: max } };
-  if (think !== 'auto') body.think = think === 'on';
+  const maxInput = $('#tf-max');
+  if (!maxInput.checkValidity() || !maxInput.value) { maxInput.reportValidity(); return; }
+  const body = { model, prompt, stream: true, options: { num_predict: +maxInput.value } };
+  if (think !== 'auto') body.think = think === 'on' ? true : think === 'off' ? false : think;
   if (ctx) body.options.num_ctx = +ctx;
 
-  Object.assign(flight, { active: true, t0: 0, t0Wall: Date.now(), tFirst: null, tokens: 0, liveRate: 0, ctrl: new AbortController(), e0: null });
-  $('#tf-go').disabled = true; $('#tf-abort').disabled = false;
+  const ctrl = new AbortController();
+  Object.assign(flight, { active: true, model, t0: 0, t0Wall: Date.now(), tFirst: null, tokens: 0, ctrl, e0: null });
+  renderModelControls();
   out.textContent = '';
   setStats({});
-  let final = null;
   try {
     if (cold) {
-      setStatus('冷启动 · 正在卸载模型…');
-      await fetch('/ollama/api/generate', { method: 'POST', body: JSON.stringify({ model, keep_alive: 0 }), signal: flight.ctrl.signal });
-      await waitUnloaded(model);
+      setStatus(() => tr('Cold start · Unloading the model…', '冷启动 · 正在卸载模型…'));
+      const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(20000)]);
+      await (await generate({ model, keep_alive: 0 }, signal)).json();
+      await waitUnloaded(model, ctrl.signal);
     }
     flight.t0Wall = Date.now();
     flight.t0 = performance.now();
     flight.e0 = energyAt(snap);
-    setStatus('加载 · 等待第一个 token…');
-    const res = await fetch('/ollama/api/generate', { method: 'POST', body: JSON.stringify(body), signal: flight.ctrl.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status} ${await res.text()}`);
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += value;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const lineStr = buf.slice(0, i); buf = buf.slice(i + 1);
-        if (!lineStr.trim()) continue;
-        const c = JSON.parse(lineStr);
-        if (c.error) throw new Error(c.error);
-        const piece = (c.thinking ?? '') + (c.response ?? '');
-        if (piece) {
-          const t = performance.now();
-          if (flight.tFirst === null) flight.tFirst = t;
-          flight.tokens++;
-          const span = (t - flight.tFirst) / 1000;
-          flight.liveRate = span > 0.3 ? (flight.tokens - 1) / span : 0;
-          if (c.thinking) outAppend(c.thinking, 'think');
-          if (c.response) outAppend(c.response);
-          setStatus(`飞行中 · ${flight.tokens} token · ${fTps(flight.liveRate)} tok/s · ${fSec((t - flight.t0) / 1000)}`);
-          $('#st-ttft').textContent = fSec((flight.tFirst - flight.t0) / 1000);
-          $('#st-tg').textContent = fTps(flight.liveRate);
-        }
-        if (c.done) final = c;
-      }
-    }
-    if (!final) throw new Error('数据流结束但没有收到统计信息');
-    const ns = 1e9;
+    setStatus(() => tr('Waiting for the first token…', '等待首个 token…'));
+    const final = await streamFlight(await generate(body, ctrl.signal));
     const e1 = energyAt(snap);
-    const cpuJ = flight.e0?.cpuJ != null && e1?.cpuJ != null ? e1.cpuJ - flight.e0.cpuJ : null;
-    const gpuJ = flight.e0 && e1 ? e1.gpuJ - flight.e0.gpuJ : null;
+    const cpuJ = energyUsed(flight.e0?.cpuJ, e1?.cpuJ), gpuJ = energyUsed(flight.e0?.gpuJ, e1?.gpuJ);
     const rec = {
       start: flight.t0Wall, end: Date.now(), model, cold, think, ctx: ctx ? +ctx : null,
-      promptTokens: final.prompt_eval_count ?? 0, decoded: final.eval_count ?? 0,
-      ttft: flight.tFirst !== null ? (flight.tFirst - flight.t0) / 1000 : null,
-      ppRate: final.prompt_eval_duration ? final.prompt_eval_count / (final.prompt_eval_duration / ns) : null,
-      tgRate: final.eval_duration ? final.eval_count / (final.eval_duration / ns) : null,
-      tpotMs: final.eval_count ? final.eval_duration / 1e6 / final.eval_count : null,
-      load: final.load_duration != null ? final.load_duration / ns : null,
-      total: final.total_duration != null ? final.total_duration / ns : null,
-      cpuJ, gpuJ, energyJ: gpuJ != null ? gpuJ + (cpuJ ?? 0) : null,
+      promptTokens: final.prompt_eval_count ?? null,
+      decoded: final.eval_count ?? null,
+      ttft: flight.tFirst == null ? null : (flight.tFirst - flight.t0) / 1000,
+      ppRate: perSecond(final.prompt_eval_count, final.prompt_eval_duration),
+      tgRate: perSecond(final.eval_count, final.eval_duration),
+      tpotMs: final.eval_count > 0 && Number.isFinite(final.eval_duration) ? final.eval_duration / 1e6 / final.eval_count : null,
+      load: elapsedSeconds(final.load_duration), total: elapsedSeconds(final.total_duration),
+      cpuJ, gpuJ, energyJ: cpuJ != null || gpuJ != null ? (cpuJ ?? 0) + (gpuJ ?? 0) : null,
       doneReason: final.done_reason ?? null,
     };
     flights.unshift(rec);
+    flights = flights.slice(0, 120);
     saveFlights();
-    if (MODE === 'live') {
-      fetch('/api/flights', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rec) }).catch(() => {});
+    if (useServerFlights) {
+      fetch('/api/flights', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rec),
+      }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
+        .catch(() => setActionStatus(() => tr('Benchmark saved in this browser. Server save failed.', '基准测试已保存在此浏览器，写入座舱服务失败。'), true));
     }
     setStats(rec);
-    setStatus(`着陆 · 解码 ${fTps(rec.tgRate)} tok/s · 预填 ${fTps(rec.ppRate)} tok/s${final.done_reason === 'length' ? ' · 达到字数上限' : ''}`);
-  } catch (e) {
-    if (e.name === 'AbortError') setStatus('已中止');
-    else { setStatus('故障'); outAppend('\n' + e.message, 'err'); }
+    setStatus(() => tr('Complete · Decode {0} tok/s · Prefill {1} tok/s{2}', '完成 · 解码 {0} tok/s · 预填充 {1} tok/s{2}',
+      fTps(rec.tgRate), fTps(rec.ppRate), rec.doneReason === 'length' ? tr(' · Output token limit reached', ' · 已达到输出 token 上限') : ''));
+  } catch (error) {
+    if (ctrl.signal.aborted) setStatus(() => tr('Aborted', '已中止'));
+    else { setStatus(() => tr('Request failed', '请求失败')); outAppend('\n' + error.message, 'err'); }
   } finally {
     flight.active = false;
-    flight.liveRate = 0;
-    $('#tf-go').disabled = false; $('#tf-abort').disabled = true;
+    flight.ctrl = null;
+    renderModelControls();
     logKey = null;
     updateLog();
   }
 };
 $('#tf-abort').onclick = () => flight.ctrl?.abort();
 
-// ---------------------------------------------------------------- GitHub star button
-fetch('https://api.github.com/repos/FelixJiashengFu/ollama-hud')
-  .then((r) => r.json())
-  .then((j) => { if (typeof j.stargazers_count === 'number') $('#gh-stars').textContent = fNum(j.stargazers_count); })
-  .catch(() => {});
-
-// ---------------------------------------------------------------- phone access (LAN + QR)
-
-function loadQrLib() {
-  if (window.QRCode) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
-    s.onload = resolve;
-    s.onerror = reject;
-    document.head.appendChild(s);
-  });
+// ---------------------------------------------------------------- phone access and local engine actions
+let actionText = () => '', actionError = false;
+function setActionStatus(format, error = false) {
+  actionText = format;
+  actionError = error;
+  renderActionStatus();
+}
+function renderActionStatus() {
+  const el = $('#action-status');
+  el.textContent = actionText();
+  el.classList.toggle('bad', actionError);
 }
 
-$('#phone-btn').onclick = async () => {
+let phoneInfo;
+function renderPhone() {
   const body = $('#phone-body');
-  $('#phone-modal').hidden = false;
-  body.innerHTML = '<p class="m">读取中…</p>';
-  const j = await fetch('/api/lan').then((r) => r.json()).catch(() => null);
-  if (!j?.lan) {
-    body.innerHTML = '<p>现在只允许本机访问。</p><p class="m">关掉黑色窗口，重新双击 <b>Start-Cockpit.cmd</b> 启动，就会同时开启手机访问。</p>';
-    return;
-  }
-  if (!j.urls.length) {
-    body.innerHTML = '<p>没找到这台电脑的 Wi-Fi / 有线网络地址。</p><p class="m">确认电脑已经连上 Wi-Fi 后再试。</p>';
-    return;
-  }
-  const link = j.urls[0];
-  body.innerHTML = `
-    <div id="qr"></div>
-    <p>手机连上和电脑<b>同一个 Wi-Fi</b>，用相机或手机浏览器扫码。</p>
-    <p class="url">${esc(link.replace(/\?key=.*/, ''))}</p>
-    <p class="m">二维码里带有访问码，只给自己的手机扫。扫过一次手机会记住，之后直接打开上面的地址即可。</p>
-    <p class="m">打不开的话：看电脑上有没有 Windows 防火墙弹窗，勾选「专用网络」并点「允许访问」。</p>
-    ${j.urls.length > 1 ? `<p class="m">其他网卡地址：${j.urls.slice(1).map((u) => esc(u.replace(/\?key=.*/, ''))).join('、')}</p>` : ''}`;
-  if (j.qrSvg) {
-    $('#qr').innerHTML = j.qrSvg;
+  if (phoneInfo === undefined) {
+    body.textContent = tr('Loading local addresses…', '正在读取局域网地址…');
+  } else if (!phoneInfo) {
+    body.textContent = tr('Could not read local network settings.', '无法读取局域网设置。');
+  } else if (!phoneInfo.lan) {
+    body.innerHTML = tr('Restart with <code>ollama-hud --lan</code>. For the Windows launcher, run <code>Start-Cockpit.cmd --open --lan</code>.', '使用 <code>ollama-hud --lan</code> 重启座舱。使用 Windows 启动脚本时，请运行 <code>Start-Cockpit.cmd --open --lan</code>。');
+  } else if (!phoneInfo.urls?.length) {
+    body.textContent = tr('No local network address was found. Connect the HUD host to Wi-Fi or Ethernet and try again.', '未找到局域网地址。请让座舱主机连上 Wi-Fi 或有线网络后重试。');
   } else {
-    try {
-      await loadQrLib();
-      new QRCode($('#qr'), { text: link, width: 220, height: 220, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
-    } catch {
-      $('#qr').outerHTML = `<p class="m">二维码组件加载失败（可能没联网）。请在手机浏览器手动输入：</p><p class="url">${esc(link)}</p>`;
-    }
+    const addresses = phoneInfo.urls.map((item) => new URL(item));
+    const link = addresses[0];
+    body.innerHTML = `
+      ${phoneInfo.qrSvg ? '<div id="qr"></div>' : ''}
+      <p>${tr('Connect the phone and the HUD host to the same local network, then open the address below.', '让手机与座舱主机连接同一局域网，然后打开下方地址。')}</p>
+      <p class="url">${esc(link.href)}</p>
+      <p class="m">${tr('The link contains an access key. Keep it private.', '链接包含访问密钥，请妥善保管。')}</p>
+      ${addresses.length > 1 ? `<p class="m">${tr('Other local addresses: {0}', '其他局域网地址：{0}', addresses.slice(1).map((u) => esc(u.origin)).join(tr(', ', '、')))}</p>` : ''}`;
+    if (phoneInfo.qrSvg) $('#qr').innerHTML = phoneInfo.qrSvg;
+  }
+}
+$('#phone-btn').onclick = async () => {
+  phoneInfo = undefined;
+  renderPhone();
+  $('#phone-modal').showModal();
+  try { phoneInfo = await fetchJson('/api/lan', { signal: AbortSignal.timeout(5000) }); }
+  catch { phoneInfo = null; }
+  renderPhone();
+};
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement('a');
+  const href = URL.createObjectURL(blob);
+  a.href = href;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(href), 1500);
+}
+const dayStamp = () => new Date().toISOString().slice(0, 10);
+
+async function downloadRecording() {
+  const response = await fetch('/api/record/export');
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  downloadBlob(await response.blob(), `ollama-hud-recording-${dayStamp()}.json`);
+}
+
+$('#rec-download').onclick = async () => {
+  const button = $('#rec-download');
+  button.disabled = true;
+  try {
+    await downloadRecording();
+    setActionStatus(() => tr('Recording downloaded.', '录制文件已下载。'));
+  } catch (error) {
+    setActionStatus(() => tr('Recording download failed ({0}).', '录制下载失败（{0}）。', error.message), true);
+  } finally {
+    button.disabled = false;
   }
 };
-$('#phone-close').onclick = () => { $('#phone-modal').hidden = true; };
-$('#phone-modal').onclick = (e) => { if (e.target === $('#phone-modal')) $('#phone-modal').hidden = true; };
 
-// ---------------------------------------------------------------- Rust engine actions (recorder + quick unload)
 $('#rec-btn').onclick = async () => {
-  const active = !!snap?.engine?.recording?.active;
-  if (!active) {
-    await fetch('/api/record/start', { method: 'POST' }).catch(() => {});
-  } else {
-    await fetch('/api/record/stop', { method: 'POST' }).catch(() => {});
-    const res = await fetch('/api/record/export').catch(() => null);
-    if (res?.ok) {
-      const blob = await res.blob();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `ollama-hud-recording-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-    }
+  const btn = $('#rec-btn');
+  btn.disabled = true;
+  try {
+    const active = !!snap?.engine?.recording?.active;
+    const response = await fetch(active ? '/api/record/stop' : '/api/record/start', { method: 'POST' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (active) await downloadRecording();
+    setActionStatus(() => active ? tr('Recording downloaded.', '录制文件已下载。') : tr('Recording started.', '已开始录制。'));
+  } catch (error) {
+    setActionStatus(() => tr('Recorder request failed ({0}).', '录制请求失败（{0}）。', error.message), true);
+  } finally {
+    btn.disabled = false;
   }
 };
 
 $('#pl-unload').onclick = async () => {
   const model = D?.model?.name;
-  if (!model || MODE !== 'live') return;
+  if (!model || MODE !== 'live' || streamLost) return;
   const btn = $('#pl-unload');
   btn.disabled = true;
-  btn.textContent = '卸载中…';
+  setActionStatus(() => tr('Unloading {0}…', '正在卸载 {0}…', model));
   try {
-    await fetch('/ollama/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, keep_alive: 0 }) });
+    const signal = AbortSignal.timeout(20000);
+    await (await generate({ model, keep_alive: 0 }, signal)).json();
+    await waitUnloaded(model, signal);
+    setActionStatus(() => tr('Unloaded {0}.', '已卸载 {0}。', model));
+  } catch (error) {
+    setActionStatus(() => tr('Could not unload {0} ({1}).', '无法卸载 {0}（{1}）。', model, error.message), true);
   } finally {
-    setTimeout(() => { btn.disabled = false; btn.textContent = '卸载'; }, 1200);
+    btn.disabled = false;
   }
 };
 
+setLayout(savedPreference('layout'));
+applyLanguage(lang);
 boot();
 </script>
 </body>

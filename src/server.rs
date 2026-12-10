@@ -1,24 +1,29 @@
 use std::convert::Infallible;
+use std::future::IntoFuture;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::Result;
+use axum::Extension;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, REFERRER_POLICY, SET_COOKIE,
+};
+use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Json, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{get, post};
 use chrono::Utc;
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::auth::{DENIED_PAGE, extract_cookie_key, is_loopback, lan_addresses, render_qr_svg};
@@ -35,6 +40,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(serve_index))
         .route("/index.html", get(serve_index))
+        .route("/guides.js", get(serve_guides))
         .route("/api/stream", get(sse_stream))
         .route("/api/history", get(get_history))
         .route("/api/snapshot", get(get_snapshot))
@@ -50,7 +56,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/record/status", get(record_status))
         .route("/api/record/export", get(record_export))
         .route("/metrics", get(get_metrics))
-        .route("/ollama/{*path}", any(proxy_ollama))
+        .route("/ollama/api/tags", get(proxy_ollama))
+        .route("/ollama/api/ps", get(proxy_ollama))
+        .route("/ollama/api/generate", post(proxy_ollama))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             lan_auth_guard,
@@ -59,6 +67,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 }
 
 async fn lan_auth_guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    if !req.method().is_safe()
+        && req
+            .headers()
+            .get("sec-fetch-site")
+            .is_some_and(|site| site == "cross-site" || site == "same-site")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let remote_ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -69,7 +85,9 @@ async fn lan_auth_guard(State(state): State<Arc<AppState>>, req: Request, next: 
         return next.run(req).await;
     }
 
-    if let Ok(Query(q)) = Query::<KeyQuery>::try_from_uri(req.uri())
+    if req.method() == Method::GET
+        && matches!(req.uri().path(), "/" | "/index.html")
+        && let Ok(Query(q)) = Query::<KeyQuery>::try_from_uri(req.uri())
         && q.key.as_deref() == Some(state.access_key.as_str())
     {
         let cookie = format!(
@@ -78,7 +96,12 @@ async fn lan_auth_guard(State(state): State<Arc<AppState>>, req: Request, next: 
         );
         return (
             StatusCode::FOUND,
-            [(LOCATION, "/"), (SET_COOKIE, cookie.as_str())],
+            [
+                (LOCATION, "/"),
+                (SET_COOKIE, cookie.as_str()),
+                (CACHE_CONTROL, "no-store"),
+                (REFERRER_POLICY, "no-referrer"),
+            ],
         )
             .into_response();
     }
@@ -102,11 +125,22 @@ async fn serve_index(State(state): State<Arc<AppState>>) -> Response {
         .into_response()
 }
 
+async fn serve_guides() -> impl IntoResponse {
+    (
+        [
+            (CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (CACHE_CONTROL, "no-cache"),
+        ],
+        include_str!("../guides.js"),
+    )
+}
+
 async fn sse_stream(
     State(state): State<Arc<AppState>>,
+    shutdown: Option<Extension<watch::Receiver<bool>>>,
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
-    let initial = serde_json::to_string(&state.build_snapshot()).unwrap_or_else(|_| "{}".into());
     let rx = state.tx.subscribe();
+    let initial = serde_json::to_string(&state.build_snapshot()).unwrap_or_else(|_| "{}".into());
 
     let first = futures_util::stream::once(async move {
         Ok::<Event, Infallible>(Event::default().retry(Duration::from_secs(2)).data(initial))
@@ -118,7 +152,14 @@ async fn sse_stream(
         }
     });
 
-    Sse::new(first.chain(live)).keep_alive(KeepAlive::default())
+    Sse::new(first.chain(live).take_until(async move {
+        if let Some(Extension(mut shutdown)) = shutdown {
+            let _ = shutdown.wait_for(|done| *done).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    }))
+    .keep_alive(KeepAlive::default())
 }
 
 async fn get_history(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -149,7 +190,7 @@ async fn get_health(State(state): State<Arc<AppState>>) -> Json<Value> {
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "uptimeSec": state.started_at.elapsed().as_secs(),
-        "ollamaOk": inner.link.ok,
+        "ollamaOk": inner.replay_snap.as_ref().map_or(inner.link.ok, |snap| snap.link.ok),
         "replay": state.replay_mode,
         "recording": rec,
     }))
@@ -195,18 +236,31 @@ async fn post_flight(
     State(state): State<Arc<AppState>>,
     Json(rec): Json<FlightRecord>,
 ) -> (StatusCode, Json<Value>) {
-    state.record_flight(rec);
-    (StatusCode::CREATED, Json(json!({ "ok": true })))
+    match state.record_flight(rec) {
+        Ok(()) => (StatusCode::CREATED, Json(json!({ "ok": true }))),
+        Err(err) => flight_store_error(err),
+    }
 }
 
-async fn delete_flights(State(state): State<Arc<AppState>>) -> Json<Value> {
-    state
+async fn delete_flights(State(state): State<Arc<AppState>>) -> (StatusCode, Json<Value>) {
+    let result = state
         .inner
         .write()
         .expect("state lock")
         .flight_store
         .clear();
-    Json(json!({ "ok": true }))
+    match result {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Err(err) => flight_store_error(err),
+    }
+}
+
+fn flight_store_error(err: std::io::Error) -> (StatusCode, Json<Value>) {
+    tracing::warn!(%err, "failed to update the flight log");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "error": "Could not update the flight log." })),
+    )
 }
 
 async fn get_stats(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -241,6 +295,13 @@ async fn record_status(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 async fn record_export(State(state): State<Arc<AppState>>) -> Response {
     let inner = state.inner.read().expect("state lock");
+    if inner.recorder.frame_count() == 0 {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "The recorder has not captured any frames." })),
+        )
+            .into_response();
+    }
     let hist: Vec<_> = inner.history.iter().cloned().collect();
     let flights = inner.flight_store.list().to_vec();
     let bundle = inner.recorder.export_bundle(&hist, &flights);
@@ -277,6 +338,13 @@ async fn get_metrics(State(state): State<Arc<AppState>>) -> Response {
 
 /// Streaming pass-through proxy to Ollama; dropping the browser stream immediately cancels upstream generation.
 async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    if state.replay_mode {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "Ollama is unavailable in replay mode." })),
+        )
+            .into_response();
+    }
     let path_and_query = req
         .uri()
         .path_and_query()
@@ -340,17 +408,18 @@ async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Respo
 
 pub async fn bind_free_port(lan: bool, base_port: u16) -> Result<(TcpListener, u16)> {
     let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
-    for port in base_port..base_port.saturating_add(20) {
+    let last_port = base_port.saturating_add(19);
+    for port in base_port..=last_port {
         match TcpListener::bind((host, port)).await {
-            Ok(listener) => return Ok((listener, port)),
+            Ok(listener) => {
+                let actual_port = listener.local_addr()?.port();
+                return Ok((listener, actual_port));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
             Err(e) => return Err(e.into()),
         }
     }
-    anyhow::bail!(
-        "no free port found in range {base_port}..{}",
-        base_port + 20
-    )
+    anyhow::bail!("no free port found in range {base_port}..={last_port}")
 }
 
 pub async fn serve(
@@ -360,13 +429,26 @@ pub async fn serve(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
     state.port.store(port, Ordering::Relaxed);
-    let app = build_router(state);
-    axum::serve(
+    let (stopped, mut stop_notice) = watch::channel(false);
+    let app = build_router(state).layer(Extension(stop_notice.clone()));
+    let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown)
-    .await?;
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        let _ = stopped.send(true);
+    })
+    .into_future();
+    tokio::pin!(server);
+    tokio::select! {
+        result = &mut server => result?,
+        _ = async { let _ = stop_notice.wait_for(|done| *done).await; } => {
+            if let Ok(result) = tokio::time::timeout(Duration::from_secs(3), server).await {
+                result?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -493,6 +575,6 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
     }
 }

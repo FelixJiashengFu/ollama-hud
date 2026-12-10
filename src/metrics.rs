@@ -8,16 +8,23 @@ fn esc_label(s: &str) -> String {
         .replace('\n', "\\n")
 }
 
-/// Renders the current cockpit snapshot in standard Prometheus / OpenMetrics text format.
+/// Renders the current cockpit snapshot in Prometheus text exposition format.
 pub fn render_prometheus(snap: &Snapshot) -> String {
     let mut out = String::with_capacity(4096);
 
     let _ = writeln!(
         out,
-        "# HELP ollama_hud_up Whether the Ollama daemon is reachable (1=up, 0=down)."
+        "# HELP ollama_hud_up Whether Ollama is reachable in the current live or recorded snapshot."
     );
     let _ = writeln!(out, "# TYPE ollama_hud_up gauge");
     let _ = writeln!(out, "ollama_hud_up {}", if snap.link.ok { 1 } else { 0 });
+    let _ = writeln!(
+        out,
+        "# HELP ollama_hud_replay Whether metrics originate from a replay."
+    );
+    let _ = writeln!(out, "# TYPE ollama_hud_replay gauge");
+    let replay = snap.engine.as_ref().is_some_and(|engine| engine.replay);
+    let _ = writeln!(out, "ollama_hud_replay {}", u8::from(replay));
 
     let _ = writeln!(
         out,
@@ -27,9 +34,9 @@ pub fn render_prometheus(snap: &Snapshot) -> String {
     let _ = writeln!(out, "ollama_hud_models_loaded {}", snap.models.len());
 
     let active_runner = snap
-        .runners
-        .iter()
-        .find(|r| r.processing)
+        .active_pid
+        .and_then(|pid| snap.runners.iter().find(|r| r.pid == pid))
+        .or_else(|| snap.runners.iter().find(|r| r.processing))
         .or_else(|| snap.runners.first());
 
     let decode_tps = active_runner
@@ -197,7 +204,7 @@ pub fn render_prometheus(snap: &Snapshot) -> String {
     if let Some(cj) = snap.energy.cpu_j {
         let _ = writeln!(
             out,
-            "# HELP ollama_hud_cpu_energy_joules_total Cumulative CPU RAPL energy in Joules."
+            "# HELP ollama_hud_cpu_energy_joules_total Cumulative CPU package energy reported by the host in Joules."
         );
         let _ = writeln!(out, "# TYPE ollama_hud_cpu_energy_joules_total counter");
         let _ = writeln!(out, "ollama_hud_cpu_energy_joules_total {cj:.3}");

@@ -1,25 +1,30 @@
-use std::io;
-use std::sync::{Arc, RwLock};
+use std::collections::VecDeque;
+use std::io::{self, IsTerminal};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
-use chrono::{Local, TimeZone};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use anyhow::{Context, Result, ensure};
+use chrono::{Local, TimeZone, Utc};
+use crossterm::cursor::Show;
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use futures_util::StreamExt;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Gauge, Paragraph, Row, Sparkline, Table, Wrap};
 use ratatui::{Frame, Terminal};
-use tokio::time::sleep;
+use reqwest::header::{COOKIE, HeaderValue};
+use tokio::sync::watch;
+use tokio::time::{sleep, timeout};
 
-use crate::cli::{TuiArgs, default_data_dir, default_log_path, normalize_ollama_host};
-use crate::models::Snapshot;
+use crate::cli::{TuiArgs, TuiLanguage, TuiView, default_log_path, parse_ollama_host};
+use crate::models::{RunnerView, Snapshot};
 use crate::recorder::LoadedRecording;
 use crate::state::AppState;
 use crate::storage::FlightStore;
@@ -32,163 +37,353 @@ const C_CYAN: Color = Color::Rgb(89, 227, 255);
 const C_AMBER: Color = Color::Rgb(255, 182, 39);
 const C_RED: Color = Color::Rgb(255, 77, 77);
 const C_MAGENTA: Color = Color::Rgb(255, 122, 217);
+const C_GAUGE: Color = Color::Rgb(8, 24, 20);
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_SSE_LINE: usize = 4 * 1024 * 1024;
 
-pub async fn run_tui(args: TuiArgs) -> Result<()> {
-    let latest_remote: Arc<RwLock<Option<Snapshot>>> = Arc::new(RwLock::new(None));
-    let mut local_state: Option<Arc<AppState>> = None;
+impl TuiLanguage {
+    fn text<'a>(self, en: &'a str, zh: &'a str) -> &'a str {
+        match self {
+            Self::En => en,
+            Self::Zh => zh,
+        }
+    }
+}
 
-    if let Some(url) = args.url.clone() {
-        let target = latest_remote.clone();
-        let key = args.key.clone();
-        tokio::spawn(async move {
-            stream_remote_sse(url, key, target).await;
-        });
-    } else if let Some(replay_path) = args.replay.clone() {
-        let rec = LoadedRecording::from_file(&replay_path)?;
-        let st = AppState::new(
-            normalize_ollama_host(&args.ollama),
-            args.log.unwrap_or_else(default_log_path),
-            false,
-            String::new(),
-            String::new(),
-            true,
-            FlightStore::in_memory(),
-        );
-        spawn_replay_driver(st.clone(), rec, args.replay_speed, 200);
-        local_state = Some(st);
-    } else {
-        let data_dir = default_data_dir();
-        let store = FlightStore::load(data_dir.join("flights.jsonl"));
-        let st = AppState::new(
-            normalize_ollama_host(&args.ollama),
-            args.log.unwrap_or_else(default_log_path),
-            false,
-            String::new(),
-            String::new(),
-            false,
-            store,
-        );
-        spawn_live_collectors(st.clone(), 200);
-        local_state = Some(st);
+impl TuiView {
+    fn next(self) -> Self {
+        match self {
+            Self::Cockpit => Self::Focus,
+            Self::Focus => Self::FlightLog,
+            Self::FlightLog => Self::Cockpit,
+        }
     }
 
+    fn label(self, lang: TuiLanguage) -> &'static str {
+        match self {
+            Self::Cockpit => lang.text("Cockpit", "综合座舱"),
+            Self::Focus => lang.text("Inference", "推理专注"),
+            Self::FlightLog => lang.text("Flight log", "飞行日志"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RemoteStatus {
+    #[default]
+    Connecting,
+    Connected,
+    Disconnected,
+    Unauthorized,
+}
+
+#[derive(Default)]
+struct RemoteFeed {
+    snapshot: Option<Snapshot>,
+    status: RemoteStatus,
+}
+
+enum Source {
+    Local(Arc<AppState>),
+    Remote(watch::Receiver<RemoteFeed>),
+}
+
+struct RestoreTerminal;
+
+impl Drop for RestoreTerminal {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+    }
+}
+
+pub async fn run_tui(args: TuiArgs) -> Result<()> {
+    ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        args.lang.text(
+            "The terminal dashboard requires an interactive terminal",
+            "终端面板需要交互式终端"
+        )
+    );
+    let source = if let Some(url) = &args.url {
+        let url = reqwest::Url::parse(url).context(args.lang.text(
+            "Provide a complete HTTP(S) server URL",
+            "请提供完整的 HTTP(S) 服务器 URL",
+        ))?;
+        ensure!(
+            matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.username().is_empty()
+                && url.password().is_none(),
+            args.lang.text(
+                "The server URL must use HTTP(S) without credentials, a query or a fragment",
+                "服务器 URL 必须使用 HTTP(S)，且不能包含凭据、查询参数或片段"
+            )
+        );
+        let stream_url = format!("{}/api/stream", url.as_str().trim_end_matches('/'));
+        let cookie = args
+            .key
+            .as_deref()
+            .map(|k| HeaderValue::from_str(&format!("cockpit_key={k}")))
+            .transpose()
+            .context(
+                args.lang
+                    .text("Invalid LAN access key", "局域网访问密钥无效"),
+            )?;
+        let (tx, rx) = watch::channel(RemoteFeed::default());
+        tokio::spawn(stream_remote_sse(stream_url, cookie, tx));
+        Source::Remote(rx)
+    } else {
+        let recording = args
+            .replay
+            .as_deref()
+            .map(LoadedRecording::from_file)
+            .transpose()?;
+        let ollama_url = if recording.is_some() {
+            String::new()
+        } else {
+            parse_ollama_host(&args.ollama)?
+        };
+        let st = AppState::new(
+            ollama_url,
+            args.log.unwrap_or_else(default_log_path),
+            false,
+            String::new(),
+            String::new(),
+            recording.is_some(),
+            FlightStore::in_memory(),
+        );
+        if let Some(recording) = recording {
+            spawn_replay_driver(st.clone(), recording, args.replay_speed, 200);
+        } else {
+            if args.record.is_some() {
+                st.inner
+                    .write()
+                    .expect("state lock")
+                    .recorder
+                    .start(Utc::now().timestamp_millis());
+            }
+            spawn_live_collectors(st.clone(), 200);
+        }
+        Source::Local(st)
+    };
+
     enable_raw_mode()?;
+    let _restore = RestoreTerminal;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
 
-    let res = tui_loop(&mut terminal, local_state, latest_remote, args.fps).await;
-
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-    res
+    let mut recording_pending = args.record.is_some();
+    let result = tui_loop(
+        &mut terminal,
+        &source,
+        args.fps,
+        args.lang,
+        args.view,
+        args.record.as_deref(),
+        &mut recording_pending,
+    );
+    if recording_pending && let (Source::Local(st), Some(path)) = (&source, args.record.as_deref())
+    {
+        st.save_recording(path)?;
+    }
+    result
 }
 
 async fn stream_remote_sse(
-    base_url: String,
-    key: Option<String>,
-    target: Arc<RwLock<Option<Snapshot>>>,
+    stream_url: String,
+    cookie: Option<HeaderValue>,
+    tx: watch::Sender<RemoteFeed>,
 ) {
-    let base = base_url.trim_end_matches('/');
-    let client = reqwest::Client::builder()
+    let Ok(client) = reqwest::Client::builder()
         .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
-    let cookie = key.map(|k| format!("cockpit_key={k}"));
+    else {
+        tx.send_modify(|feed| feed.status = RemoteStatus::Disconnected);
+        return;
+    };
 
-    loop {
-        let mut req = client.get(format!("{base}/api/stream"));
-        if let Some(c) = &cookie {
-            req = req.header("cookie", c);
+    while !tx.is_closed() {
+        let mut request = client.get(&stream_url);
+        if let Some(cookie) = &cookie {
+            request = request.header(COOKIE, cookie);
         }
-        if let Ok(resp) = req.send().await
-            && resp.status().is_success()
-        {
-            let mut stream = resp.bytes_stream();
-            let mut buf = String::new();
-            while let Some(Ok(chunk)) = stream.next().await {
-                buf.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buf.find('\n') {
-                    let line = buf[..pos].trim().to_string();
-                    buf.drain(..=pos);
-                    if let Some(data) = line.strip_prefix("data:")
-                        && let Ok(snap) = serde_json::from_str::<Snapshot>(data.trim())
+        match timeout(REMOTE_TIMEOUT, request.send()).await {
+            Ok(Ok(resp)) if resp.status().is_success() => {
+                let mut stream = resp.bytes_stream();
+                let mut pending = Vec::new();
+                while let Ok(Some(Ok(chunk))) = timeout(REMOTE_TIMEOUT, stream.next()).await {
+                    pending.extend_from_slice(&chunk);
+                    let mut consumed = 0;
+                    while let Some(line_end) = pending[consumed..].iter().position(|&b| b == b'\n')
                     {
-                        *target.write().expect("remote lock") = Some(snap);
+                        let line = &pending[consumed..consumed + line_end];
+                        if let Some(snapshot) = parse_sse_snapshot(line) {
+                            let _ = tx.send(RemoteFeed {
+                                snapshot: Some(snapshot),
+                                status: RemoteStatus::Connected,
+                            });
+                        }
+                        consumed += line_end + 1;
+                    }
+                    pending.drain(..consumed);
+                    if pending.len() > MAX_SSE_LINE || tx.is_closed() {
+                        break;
                     }
                 }
+                tx.send_modify(|feed| feed.status = RemoteStatus::Disconnected);
             }
+            Ok(Ok(resp)) if matches!(resp.status().as_u16(), 401 | 403) => {
+                tx.send_modify(|feed| feed.status = RemoteStatus::Unauthorized);
+            }
+            _ => tx.send_modify(|feed| feed.status = RemoteStatus::Disconnected),
         }
         sleep(Duration::from_secs(2)).await;
     }
 }
 
-async fn tui_loop(
+fn parse_sse_snapshot(line: &[u8]) -> Option<Snapshot> {
+    if line.len() > MAX_SSE_LINE {
+        return None;
+    }
+    let data = line.strip_prefix(b"data:")?;
+    serde_json::from_slice(data).ok()
+}
+
+fn active_runner(snap: &Snapshot) -> Option<&RunnerView> {
+    snap.active_pid
+        .and_then(|pid| snap.runners.iter().find(|runner| runner.pid == pid))
+        .or_else(|| snap.runners.iter().find(|runner| runner.processing))
+        .or_else(|| snap.runners.first())
+}
+
+enum Notice {
+    Saved(usize),
+    SaveError(String),
+}
+
+struct Screen {
+    lang: TuiLanguage,
+    view: TuiView,
+    paused: bool,
+    log_scroll: usize,
+    spark: VecDeque<u64>,
+    remote_status: Option<RemoteStatus>,
+    notice: Option<Notice>,
+    can_record: bool,
+    recording_pending: bool,
+    recording_active: bool,
+}
+
+fn tui_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    local_state: Option<Arc<AppState>>,
-    remote_snap: Arc<RwLock<Option<Snapshot>>>,
+    source: &Source,
     fps: u64,
+    lang: TuiLanguage,
+    view: TuiView,
+    record: Option<&Path>,
+    recording_pending: &mut bool,
 ) -> Result<()> {
     let tick = Duration::from_millis((1000 / fps.clamp(2, 30)).max(33));
-    let mut paused = false;
-    let mut frozen_snap: Option<Snapshot> = None;
-    let mut tps_spark: Vec<u64> = Vec::with_capacity(120);
-    let mut log_scroll: usize = 0;
+    let mut screen = Screen {
+        lang,
+        view,
+        paused: false,
+        log_scroll: 0,
+        spark: VecDeque::with_capacity(120),
+        remote_status: None,
+        notice: None,
+        can_record: record.is_some(),
+        recording_pending: *recording_pending,
+        recording_active: *recording_pending,
+    };
+    let mut snap = Snapshot::default();
+    let mut last_sample = None;
 
     loop {
-        let snap = if paused {
-            frozen_snap.clone().unwrap_or_default()
-        } else {
-            let s = if let Some(st) = &local_state {
-                st.build_snapshot()
-            } else {
-                remote_snap
-                    .read()
-                    .expect("remote lock")
-                    .clone()
-                    .unwrap_or_default()
-            };
-            let tps_val = s
-                .runners
-                .iter()
-                .find(|r| r.processing)
-                .map(|r| (r.rate * 10.0).round() as u64)
-                .unwrap_or(0);
-            tps_spark.push(tps_val);
-            if tps_spark.len() > 120 {
-                tps_spark.remove(0);
+        let candidate = match source {
+            Source::Local(st) if !screen.paused => Some(st.build_snapshot()),
+            Source::Local(_) => None,
+            Source::Remote(remote) => {
+                let feed = remote.borrow();
+                screen.remote_status = Some(feed.status);
+                if screen.paused {
+                    None
+                } else {
+                    feed.snapshot.clone()
+                }
             }
-            frozen_snap = Some(s.clone());
-            s
         };
-
-        terminal.draw(|f| draw_ui(f, &snap, &tps_spark, paused, log_scroll))?;
+        if let Some(candidate) = candidate {
+            if let Some(point) = &candidate.hist
+                && last_sample != Some(point.t)
+            {
+                last_sample = Some(point.t);
+                if screen.spark.len() == 120 {
+                    screen.spark.pop_front();
+                }
+                screen.spark.push_back((point.tps * 10.0).round() as u64);
+            }
+            snap = candidate;
+        }
+        if let Source::Local(st) = source
+            && screen.can_record
+        {
+            screen.recording_active = st.inner.read().expect("state lock").recorder.is_active();
+        }
+        screen.log_scroll = screen.log_scroll.min(snap.sorties.len().saturating_sub(1));
+        terminal.draw(|f| draw_ui(f, &snap, &mut screen))?;
 
         if event::poll(tick)?
             && let Event::Key(k) = event::read()?
-            && k.kind == KeyEventKind::Press
+            && k.kind != KeyEventKind::Release
         {
             match k.code {
-                KeyCode::Char('q') | KeyCode::Esc => break,
-                KeyCode::Char('p') | KeyCode::Char(' ') => paused = !paused,
-                KeyCode::Char('r') => {
-                    if let Some(st) = &local_state {
-                        let now = chrono::Utc::now().timestamp_millis();
-                        let mut inner = st.inner.write().expect("state lock");
-                        if inner.recorder.is_active() {
-                            inner.recorder.stop();
+                KeyCode::Char('q' | 'Q') | KeyCode::Esc => break,
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => break,
+                KeyCode::Char('p' | 'P' | ' ') if k.kind == KeyEventKind::Press => {
+                    screen.paused = !screen.paused;
+                }
+                KeyCode::Tab if k.kind == KeyEventKind::Press => screen.view = screen.view.next(),
+                KeyCode::Char('l' | 'L') if k.kind == KeyEventKind::Press => {
+                    screen.lang = match screen.lang {
+                        TuiLanguage::En => TuiLanguage::Zh,
+                        TuiLanguage::Zh => TuiLanguage::En,
+                    };
+                }
+                KeyCode::Char('r' | 'R') if k.kind == KeyEventKind::Press => {
+                    if let (Source::Local(st), Some(path)) = (source, record) {
+                        if screen.recording_pending {
+                            screen.notice = Some(match st.save_recording(path) {
+                                Ok(frames) => {
+                                    screen.recording_pending = false;
+                                    Notice::Saved(frames)
+                                }
+                                Err(err) => Notice::SaveError(err.to_string()),
+                            });
                         } else {
-                            inner.recorder.start(now);
+                            st.inner
+                                .write()
+                                .expect("state lock")
+                                .recorder
+                                .start(Utc::now().timestamp_millis());
+                            screen.recording_pending = true;
+                            screen.notice = None;
                         }
+                        *recording_pending = screen.recording_pending;
                     }
                 }
                 KeyCode::Down | KeyCode::Char('j') => {
-                    log_scroll = log_scroll.saturating_add(1);
+                    screen.log_scroll = screen.log_scroll.saturating_add(1);
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
-                    log_scroll = log_scroll.saturating_sub(1);
+                    screen.log_scroll = screen.log_scroll.saturating_sub(1);
                 }
                 _ => {}
             }
@@ -197,160 +392,221 @@ async fn tui_loop(
     Ok(())
 }
 
-fn draw_ui(f: &mut Frame, snap: &Snapshot, spark: &[u64], paused: bool, log_scroll: usize) {
-    let root = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Min(14),
-            Constraint::Length(9),
-            Constraint::Length(1),
-        ])
-        .split(f.area());
+fn draw_ui(f: &mut Frame, snap: &Snapshot, screen: &mut Screen) {
+    let lang = screen.lang;
+    let area = f.area();
+    let body = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Min(1),
+        Constraint::Length(if area.width >= 90 { 2 } else { 3 }),
+    ])
+    .split(area);
+    draw_header(f, body[0], snap, screen);
 
-    draw_header(f, root[0], snap, paused);
+    match screen.view {
+        TuiView::Cockpit if area.width >= 100 && body[1].height >= 22 => {
+            let rows =
+                Layout::vertical([Constraint::Min(14), Constraint::Length(8)]).split(body[1]);
+            let deck = Layout::horizontal([
+                Constraint::Percentage(30),
+                Constraint::Percentage(40),
+                Constraint::Percentage(30),
+            ])
+            .split(rows[0]);
+            draw_gpu_panel(f, deck[0], snap, lang);
+            draw_hud_center(f, deck[1], snap, screen.spark.make_contiguous(), lang);
+            draw_sys_panel(f, deck[2], snap, lang);
+            draw_flight_log(f, rows[1], snap, screen.log_scroll, lang);
+        }
+        TuiView::Cockpit if body[1].height >= 18 => {
+            let rows = Layout::vertical([Constraint::Min(9), Constraint::Length(9)]).split(body[1]);
+            let hardware = Layout::horizontal([Constraint::Percentage(50); 2]).split(rows[1]);
+            draw_hud_center(f, rows[0], snap, screen.spark.make_contiguous(), lang);
+            draw_gpu_panel(f, hardware[0], snap, lang);
+            draw_sys_panel(f, hardware[1], snap, lang);
+        }
+        TuiView::Cockpit | TuiView::Focus => {
+            draw_hud_center(f, body[1], snap, screen.spark.make_contiguous(), lang);
+        }
+        TuiView::FlightLog => draw_flight_log(f, body[1], snap, screen.log_scroll, lang),
+    }
 
-    let deck = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(30),
-            Constraint::Percentage(40),
-            Constraint::Percentage(30),
-        ])
-        .split(root[1]);
+    let mut shortcuts = format!(
+        " {}  {}  {}  {}",
+        lang.text("[Q] Quit", "[Q] 退出"),
+        lang.text("[P] Pause", "[P] 暂停"),
+        lang.text("[L] 中文", "[L] English"),
+        lang.text("[Tab] Layout", "[Tab] 布局"),
+    );
+    if screen.view == TuiView::FlightLog {
+        shortcuts.push_str(lang.text("  [↑/↓] Scroll", "  [↑/↓] 滚动"));
+    }
+    if screen.can_record {
+        shortcuts.push_str(if screen.recording_pending {
+            lang.text("  [R] Save", "  [R] 保存")
+        } else {
+            lang.text("  [R] Record", "  [R] 录制")
+        });
+    }
 
-    draw_gpu_panel(f, deck[0], snap);
-    draw_hud_center(f, deck[1], snap, spark);
-    draw_sys_panel(f, deck[2], snap);
-
-    draw_flight_log(f, root[2], snap, log_scroll);
-
-    let rec_hint = snap.engine.as_ref().is_some_and(|e| e.recording.active);
-    let footer = Paragraph::new(Line::from(vec![
-        Span::styled(" [q/Esc] Quit  ", Style::default().fg(C_HUD)),
-        Span::styled("[p/Space] Pause  ", Style::default().fg(C_MUTED)),
-        Span::styled(
-            if rec_hint {
-                "[r] ● REC STOP  "
-            } else {
-                "[r] Record  "
-            },
-            Style::default().fg(if rec_hint { C_RED } else { C_MUTED }),
+    let (message, color) = match &screen.notice {
+        Some(Notice::Saved(frames)) => (
+            format!(" {} {frames}", lang.text("Saved frames", "已保存帧数")),
+            C_HUD,
         ),
-        Span::styled("[↑/↓] Scroll Log  ", Style::default().fg(C_MUTED)),
-        Span::styled(
-            format!("  Ollama HUD Rust v{}", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(C_DIM),
+        Some(Notice::SaveError(error)) => (
+            format!(" {} {error}", lang.text("Could not save", "保存失败")),
+            C_RED,
         ),
-    ]));
-    f.render_widget(footer, root[3]);
+        None if screen.recording_active => {
+            (lang.text(" ● Recording", " ● 正在录制").to_owned(), C_RED)
+        }
+        None if screen.recording_pending => (
+            lang.text(
+                " Recording limit reached · press R to save",
+                " 已达到录制上限 · 按 R 保存",
+            )
+            .to_owned(),
+            C_AMBER,
+        ),
+        None if screen.remote_status == Some(RemoteStatus::Connected)
+            && snap.engine.as_ref().is_some_and(|e| e.recording.active) =>
+        {
+            (
+                lang.text(" ● Server recording", " ● 服务端正在录制")
+                    .to_owned(),
+                C_RED,
+            )
+        }
+        None => (" ".to_owned(), C_MUTED),
+    };
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::styled(shortcuts, Style::default().fg(C_MUTED)),
+            Line::styled(message, Style::default().fg(color)),
+        ])
+        .wrap(Wrap { trim: true }),
+        body[2],
+    );
 }
 
-fn draw_header(f: &mut Frame, area: Rect, snap: &Snapshot, paused: bool) {
-    let model = snap
-        .models
-        .first()
-        .and_then(|m| m.get("name"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("— PARKED —");
-    let runner = snap
-        .runners
-        .iter()
-        .find(|r| r.processing)
-        .or_else(|| snap.runners.first());
-    let (phase_txt, phase_col) = if !snap.link.ok {
-        ("NOLINK", C_RED)
-    } else if let Some(r) = runner {
-        if r.processing {
-            if r.phase == "decode" {
-                ("DECODE", C_HUD)
-            } else {
-                ("PREFILL", C_CYAN)
-            }
-        } else if !snap.models.is_empty() {
-            ("IDLE", C_DIM)
-        } else {
-            ("PARKED", C_MUTED)
+fn draw_header(f: &mut Frame, area: Rect, snap: &Snapshot, screen: &Screen) {
+    let lang = screen.lang;
+    let runner = active_runner(snap);
+    let phase = match screen.remote_status {
+        Some(RemoteStatus::Connecting) => (lang.text("Connecting to HUD", "正在连接座舱"), C_AMBER),
+        Some(RemoteStatus::Disconnected) => {
+            (lang.text("HUD disconnected", "座舱连接已断开"), C_RED)
         }
-    } else if !snap.models.is_empty() {
-        ("IDLE", C_DIM)
-    } else {
-        ("PARKED", C_MUTED)
+        Some(RemoteStatus::Unauthorized) => {
+            (lang.text("Check LAN key", "请检查局域网访问密钥"), C_AMBER)
+        }
+        _ if !snap.link.ok => (lang.text("Ollama offline", "Ollama 未连接"), C_RED),
+        _ if runner.is_some_and(|r| r.processing && r.phase == "decode") => {
+            (lang.text("Decoding", "正在解码"), C_HUD)
+        }
+        _ if runner.is_some_and(|r| r.processing) => (lang.text("Prefill", "正在预填充"), C_CYAN),
+        _ if !snap.models.is_empty() && runner.is_none_or(|r| !r.slot_ok) => {
+            (lang.text("No runner timing", "推理进程遥测不可用"), C_AMBER)
+        }
+        _ if !snap.models.is_empty() => (lang.text("Idle", "空闲"), C_DIM),
+        _ => (lang.text("No model loaded", "未加载模型"), C_MUTED),
     };
-
-    let gpu_w: f64 = snap.gpus.iter().filter_map(|g| g.power).sum();
-    let has_gpu_w = snap.gpus.iter().any(|g| g.power.is_some());
-    let cpu_w = snap.win.as_ref().and_then(|w| w.cpu.power);
-    let tot_w = if has_gpu_w || cpu_w.is_some() {
-        format!("{:.0}W", gpu_w + cpu_w.unwrap_or(0.0))
-    } else {
-        "— W".to_string()
+    let model = match snap.models.as_slice() {
+        [model] => model
+            .get("name")
+            .or_else(|| model.get("model"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("—")
+            .to_owned(),
+        [] => "—".to_owned(),
+        models => format!(
+            "{} {}",
+            lang.text("Loaded models", "已加载模型数"),
+            models.len()
+        ),
     };
-
-    let mode_tag = if snap.engine.as_ref().is_some_and(|e| e.replay) {
-        " [REPLAY]"
-    } else if paused {
-        " [PAUSED]"
+    let mode = if snap.engine.as_ref().is_some_and(|e| e.replay) {
+        lang.text(" · Replay", " · 回放")
+    } else if screen.remote_status.is_some() {
+        lang.text(" · Remote HUD", " · 远程座舱")
     } else {
         ""
     };
-
-    let clock = Local::now().format("%H:%M:%S").to_string();
+    let pause = if screen.paused {
+        lang.text(" · Display paused", " · 显示已暂停")
+    } else {
+        ""
+    };
     let line = Line::from(vec![
         Span::styled(
-            " ◆ OLLAMA HUD ",
+            format!(" Ollama HUD · {} ", screen.view.label(lang)),
             Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("│ ", Style::default().fg(C_DIM)),
-        Span::styled(
-            model,
-            Style::default()
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("  ◆ ", Style::default().fg(phase_col)),
-        Span::styled(
-            phase_txt,
-            Style::default().fg(phase_col).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" ◆  ", Style::default().fg(phase_col)),
-        Span::styled(
-            format!("PWR {tot_w}"),
-            Style::default().fg(C_MAGENTA).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(mode_tag, Style::default().fg(C_AMBER)),
-        Span::styled(format!("   {clock}"), Style::default().fg(C_HUD)),
+        Span::styled(format!("│ {}", phase.0), Style::default().fg(phase.1)),
+        Span::styled(format!("{mode}{pause}"), Style::default().fg(C_AMBER)),
+        Span::raw(format!(" · {model}")),
     ]);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(C_DIM));
-    f.render_widget(Paragraph::new(line).block(block), area);
+    f.render_widget(
+        Paragraph::new(line).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(C_DIM)),
+        ),
+        area,
+    );
 }
 
-fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
-    let g = snap.gpus.first();
-    let title = format!(
-        " ENGINE · GPU {} ",
-        g.and_then(|x| x.name.as_deref()).unwrap_or("")
-    );
-    let block = Block::default()
+fn panel(title: String, color: Color) -> Block<'static> {
+    Block::default()
         .title(Span::styled(
             title,
             Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(C_DIM));
+        .border_style(Style::default().fg(color))
+}
+
+fn measure(label: &str, value: String, color: Color) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{label}  "), Style::default().fg(C_MUTED)),
+        Span::styled(value, Style::default().fg(color)),
+    ])
+}
+
+fn gauge(f: &mut Frame, area: Rect, label: String, reading: Option<f64>, color: Color) {
+    if let Some(ratio) = reading.filter(|v| v.is_finite()) {
+        f.render_widget(
+            Gauge::default()
+                .gauge_style(Style::default().fg(color).bg(C_GAUGE))
+                .ratio(ratio.clamp(0.0, 1.0))
+                .label(label),
+            area,
+        );
+    } else {
+        f.render_widget(
+            Paragraph::new(label).style(Style::default().fg(C_MUTED)),
+            area,
+        );
+    }
+}
+
+fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot, lang: TuiLanguage) {
+    let g = snap.gpus.first();
+    let block = panel(
+        format!(
+            " GPU · {} ",
+            g.and_then(|x| x.name.as_deref()).unwrap_or("—")
+        ),
+        C_DIM,
+    );
     let inner = block.inner(area);
     f.render_widget(block, area);
 
     let Some(gpu) = g else {
-        let msg = snap
-            .gpu_err
-            .as_deref()
-            .unwrap_or("Waiting for GPU telemetry...");
         f.render_widget(
-            Paragraph::new(msg)
+            Paragraph::new(lang.text("GPU telemetry unavailable", "GPU 遥测不可用"))
                 .style(Style::default().fg(C_MUTED))
                 .wrap(Wrap { trim: true }),
             inner,
@@ -358,409 +614,445 @@ fn draw_gpu_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
         return;
     };
 
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Length(2),
-            Constraint::Min(4),
-        ])
-        .split(inner);
+    let rows = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Length(2),
+        Constraint::Min(1),
+    ])
+    .split(inner);
 
-    let util = gpu.util.unwrap_or(0.0).clamp(0.0, 100.0);
-    let g_util = Gauge::default()
-        .gauge_style(Style::default().fg(C_CYAN).bg(Color::Rgb(8, 24, 20)))
-        .ratio(util / 100.0)
-        .label(format!("Compute {util:>3.0}%"));
-    f.render_widget(g_util, rows[0]);
-
-    let (v_used, v_tot) = (
-        gpu.mem_used.unwrap_or(0.0),
-        gpu.mem_total.unwrap_or(1.0).max(1.0),
+    gauge(
+        f,
+        rows[0],
+        format!(
+            "{} {}",
+            lang.text("Compute", "计算利用率"),
+            gpu.util
+                .map_or_else(|| "—".into(), |util| format!("{util:.0}%")),
+        ),
+        gpu.util.map(|util| util / 100.0),
+        C_CYAN,
     );
-    let v_ratio = (v_used / v_tot).clamp(0.0, 1.0);
-    let v_col = if v_ratio >= 0.95 { C_RED } else { C_HUD };
-    let g_vram = Gauge::default()
-        .gauge_style(Style::default().fg(v_col).bg(Color::Rgb(8, 24, 20)))
-        .ratio(v_ratio)
-        .label(format!("VRAM {v_used:.0}/{v_tot:.0} MiB"));
-    f.render_widget(g_vram, rows[1]);
 
-    let temp_str = gpu
+    let memory_label = if gpu.vendor.as_deref() == Some("apple") {
+        lang.text("Shared GPU memory", "GPU 共享内存")
+    } else {
+        lang.text("VRAM", "显存")
+    };
+    let memory = gpu
+        .mem_used
+        .zip(gpu.mem_total)
+        .filter(|(_, total)| *total > 0.0);
+    gauge(
+        f,
+        rows[1],
+        match (memory, gpu.mem_used, gpu.mem_total) {
+            (Some((used, total)), _, _) => format!("{memory_label} {used:.0}/{total:.0} MiB"),
+            (None, Some(used), _) => format!("{memory_label} {used:.0} MiB"),
+            (None, None, Some(total)) => format!("{memory_label} —/{total:.0} MiB"),
+            _ => format!("{memory_label} —"),
+        },
+        memory.map(|(used, total)| used / total),
+        if memory.is_some_and(|(used, total)| used / total >= 0.95) {
+            C_RED
+        } else {
+            C_HUD
+        },
+    );
+
+    let temp = gpu
         .temp
-        .map(|t| format!("{t:.0}°C"))
-        .unwrap_or_else(|| "—".into());
-    let pwr_str = match (gpu.power, gpu.power_limit) {
-        (Some(p), Some(lim)) => format!("{p:.1} / {lim:.0} W"),
+        .map_or_else(|| "—".into(), |t| format!("{t:.0} °C"));
+    let power = match (gpu.power, gpu.power_limit) {
+        (Some(p), Some(limit)) => format!("{p:.1} / {limit:.0} W"),
         (Some(p), None) => format!("{p:.1} W"),
         _ => "—".into(),
     };
-    let clk_str = match (gpu.sm_clock, gpu.mem_clock) {
-        (Some(sm), Some(mc)) => format!("SM {sm:.0} · Mem {mc:.0} MHz"),
+    let clocks = match (gpu.sm_clock, gpu.mem_clock) {
+        (Some(sm), Some(mem)) => format!("{sm:.0} / {mem:.0} MHz"),
+        (Some(sm), None) => format!("{sm:.0} / — MHz"),
+        (None, Some(mem)) => format!("— / {mem:.0} MHz"),
         _ => "—".into(),
     };
-    let pcie_str = match (gpu.pcie_gen, gpu.pcie_width) {
-        (Some(pcie_gen), Some(w)) => format!("Gen{pcie_gen} ×{w}"),
+    let bus = match (gpu.pcie_gen, gpu.pcie_width) {
+        (Some(generation), Some(width)) => format!("Gen{generation} ×{width}"),
         _ => gpu.pstate.clone().unwrap_or_else(|| "—".into()),
     };
     let info = vec![
-        Line::from(vec![
-            Span::styled("Temp    : ", Style::default().fg(C_MUTED)),
-            Span::styled(
-                temp_str,
-                Style::default().fg(if gpu.temp.unwrap_or(0.0) >= 80.0 {
-                    C_AMBER
-                } else {
-                    C_HUD
-                }),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled("Power   : ", Style::default().fg(C_MUTED)),
-            Span::styled(pwr_str, Style::default().fg(C_MAGENTA)),
-        ]),
-        Line::from(vec![
-            Span::styled("MemCtrl : ", Style::default().fg(C_MUTED)),
-            Span::styled(
-                gpu.mem_util
-                    .map(|v| format!("{v:.0}%"))
-                    .unwrap_or_else(|| "—".into()),
-                Style::default().fg(C_HUD),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled("Clocks  : ", Style::default().fg(C_MUTED)),
-            Span::raw(clk_str),
-        ]),
-        Line::from(vec![
-            Span::styled("Bus/PSt : ", Style::default().fg(C_MUTED)),
-            Span::raw(pcie_str),
-        ]),
+        measure(
+            lang.text("Temperature", "温度"),
+            temp,
+            if gpu.temp.is_some_and(|t| t >= 80.0) {
+                C_AMBER
+            } else {
+                C_HUD
+            },
+        ),
+        measure(lang.text("Board power", "板卡功率"), power, C_MAGENTA),
+        measure(
+            lang.text("Memory controller", "显存控制器"),
+            gpu.mem_util
+                .map_or_else(|| "—".into(), |v| format!("{v:.0}%")),
+            C_HUD,
+        ),
+        measure(
+            lang.text("Core / VRAM clocks", "核心 / 显存频率"),
+            clocks,
+            C_HUD,
+        ),
+        measure(
+            lang.text("PCIe / power state", "PCIe / 功耗状态"),
+            bus,
+            C_HUD,
+        ),
     ];
     f.render_widget(Paragraph::new(info), rows[2]);
 }
 
-fn draw_hud_center(f: &mut Frame, area: Rect, snap: &Snapshot, spark: &[u64]) {
-    let block = Block::default()
-        .title(Span::styled(
-            " PRIMARY FLIGHT DISPLAY ",
-            Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
-        ))
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(C_HUD));
+fn draw_hud_center(f: &mut Frame, area: Rect, snap: &Snapshot, spark: &[u64], lang: TuiLanguage) {
+    let block = panel(
+        format!(" {} ", lang.text("Inference telemetry", "推理遥测")),
+        C_HUD,
+    );
     let inner = block.inner(area);
     f.render_widget(block, area);
-
-    let runner = snap
-        .runners
-        .iter()
-        .find(|r| r.processing)
-        .or_else(|| snap.runners.first());
-
+    let runner = active_runner(snap);
     let tps = runner
-        .filter(|r| r.processing)
-        .map(|r| r.rate)
-        .unwrap_or(0.0);
-    let peak = runner.map(|r| r.peak).unwrap_or(0.0);
-    let n_ctx = runner.and_then(|r| r.n_ctx).unwrap_or(4096).max(1);
-    let ctx_used = runner.map(|r| r.ctx_used).unwrap_or(0);
+        .filter(|r| r.processing && r.phase == "decode")
+        .map_or_else(|| "—".to_owned(), |r| format!("{:.1} tok/s", r.rate));
+    let peak = runner
+        .filter(|r| r.peak > 0.0)
+        .map_or_else(|| "—".to_owned(), |r| format!("{:.1} tok/s", r.peak));
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Length(4),
-            Constraint::Length(2),
-            Constraint::Min(3),
-        ])
-        .split(inner);
-
-    let readout = Paragraph::new(vec![
-        Line::from(vec![
-            Span::styled(" DECODE ", Style::default().fg(C_MUTED)),
-            Span::styled(
-                format!("{tps:>6.1} tok/s"),
-                Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
+    let chunks = Layout::vertical([
+        Constraint::Length(4),
+        Constraint::Length(2),
+        Constraint::Length(4),
+        Constraint::Min(1),
+    ])
+    .split(inner);
+    let gpu = (snap.gpus.iter().any(|g| g.power.is_some()) || snap.energy.gpu_j > 0.0)
+        .then(|| format!("{:.0} J", snap.energy.gpu_j));
+    let cpu = snap.energy.cpu_j.map(|j| format!("{j:.0} J"));
+    let power = snap
+        .gpus
+        .iter()
+        .filter_map(|g| g.power)
+        .chain(snap.win.as_ref().and_then(|s| s.cpu.power))
+        .reduce(|sum, watts| sum + watts);
+    f.render_widget(
+        Paragraph::new(vec![
+            measure(lang.text("Live decode", "实时解码速率"), tps, C_HUD),
+            measure(lang.text("Observed peak", "观测峰值"), peak, C_CYAN),
+            measure(
+                lang.text("Measured power", "已测功率"),
+                power.map_or_else(|| "—".into(), |watts| format!("{watts:.1} W")),
+                C_MAGENTA,
             ),
-            Span::styled(format!("   PEAK {peak:.1}"), Style::default().fg(C_CYAN)),
-        ]),
-        Line::from(vec![
-            Span::styled(" ENERGY ", Style::default().fg(C_MUTED)),
-            Span::styled(
+            measure(
+                lang.text("Cumulative energy", "累计能量"),
                 format!(
-                    "GPU {:.0} J  ·  CPU {}",
-                    snap.energy.gpu_j,
-                    snap.energy
-                        .cpu_j
-                        .map(|j| format!("{j:.0} J"))
-                        .unwrap_or_else(|| "—".into())
+                    "GPU {} · CPU {}",
+                    gpu.as_deref().unwrap_or("—"),
+                    cpu.as_deref().unwrap_or("—")
                 ),
-                Style::default().fg(C_MAGENTA),
+                C_MAGENTA,
             ),
         ]),
-    ]);
-    f.render_widget(readout, chunks[0]);
+        chunks[0],
+    );
 
-    let sp = Sparkline::default()
-        .block(
-            Block::default()
-                .title(Span::styled(" Speed Tape ", Style::default().fg(C_MUTED)))
-                .borders(Borders::TOP)
-                .border_style(Style::default().fg(C_DIM)),
-        )
-        .data(spark)
-        .style(Style::default().fg(C_HUD));
-    f.render_widget(sp, chunks[1]);
-
-    let ctx_ratio = (ctx_used as f64 / n_ctx as f64).clamp(0.0, 1.0);
-    let ctx_col = if ctx_ratio >= 0.98 {
-        C_RED
-    } else if ctx_ratio >= 0.85 {
-        C_AMBER
-    } else {
-        C_HUD
+    let (ctx_label, ctx_ratio) = match runner {
+        Some(r) if r.n_ctx.is_some_and(|n| n > 0) => {
+            let n_ctx = r.n_ctx.unwrap_or_default();
+            let ratio = r.ctx_used as f64 / n_ctx as f64;
+            (
+                format!(
+                    "{} {}/{n_ctx} ({:.0}%)",
+                    lang.text("Context", "上下文"),
+                    r.ctx_used,
+                    ratio * 100.0
+                ),
+                Some(ratio),
+            )
+        }
+        _ => (format!("{} —", lang.text("Context", "上下文")), None),
     };
-    let ctx_gauge = Gauge::default()
-        .gauge_style(Style::default().fg(ctx_col).bg(Color::Rgb(8, 24, 20)))
-        .ratio(ctx_ratio)
-        .label(format!(
-            "CTX {ctx_used}/{n_ctx} ({:.0}%)",
-            ctx_ratio * 100.0
-        ));
-    f.render_widget(ctx_gauge, chunks[2]);
+    let ctx_col = match ctx_ratio {
+        Some(r) if r >= 0.98 => C_RED,
+        Some(r) if r >= 0.85 => C_AMBER,
+        _ => C_HUD,
+    };
+    gauge(f, chunks[1], ctx_label, ctx_ratio, ctx_col);
 
-    // Layer offload & active request details
+    let visible_samples = spark.len().saturating_sub(inner.width as usize);
+    f.render_widget(
+        Sparkline::default()
+            .block(
+                Block::default()
+                    .title(Span::styled(
+                        lang.text(" Throughput trend ", " 吞吐率趋势 "),
+                        Style::default().fg(C_MUTED),
+                    ))
+                    .borders(Borders::TOP)
+                    .border_style(Style::default().fg(C_DIM)),
+            )
+            .data(&spark[visible_samples..])
+            .style(Style::default().fg(C_HUD)),
+        chunks[2],
+    );
+
     let mut lines = Vec::new();
-    if let Some(load) = runner.and_then(|r| r.load.as_ref())
-        && let (Some(lg), Some(lt)) = (load.layers_gpu, load.layers_total)
-        && lt > 0
-    {
-        let lc = lt.saturating_sub(lg);
-        let width = inner.width.saturating_sub(20).clamp(10, 40) as usize;
-        let cpu_cells = ((lc as f64 / lt as f64) * width as f64).round() as usize;
-        let gpu_cells = width.saturating_sub(cpu_cells);
-        lines.push(Line::from(vec![
-            Span::styled("Layers : ", Style::default().fg(C_MUTED)),
-            Span::styled("█".repeat(cpu_cells), Style::default().fg(C_AMBER)),
-            Span::styled("█".repeat(gpu_cells), Style::default().fg(C_HUD)),
-            Span::styled(
-                format!(" GPU {lg}/{lt}"),
-                Style::default().fg(if lc > 0 { C_AMBER } else { C_HUD }),
-            ),
-        ]));
+    if let Some(load) = runner.and_then(|r| r.load.as_ref()) {
+        if let (Some(gpu_layers), Some(total)) = (load.layers_gpu, load.layers_total) {
+            lines.push(measure(
+                lang.text("GPU offload", "GPU 卸载层数"),
+                format!("{gpu_layers}/{total}"),
+                if gpu_layers < total { C_AMBER } else { C_HUD },
+            ));
+        }
         if !load.backends.is_empty() {
-            lines.push(Line::from(vec![
-                Span::styled("Backend: ", Style::default().fg(C_MUTED)),
-                Span::raw(load.backends.join(" + ")),
-            ]));
+            lines.push(measure(
+                lang.text("Backend", "计算后端"),
+                load.backends.join(" + "),
+                C_HUD,
+            ));
         }
     }
-    if let Some(r) = runner
-        && r.processing
-    {
-        lines.push(Line::from(vec![
-            Span::styled("Live   : ", Style::default().fg(C_CYAN)),
-            Span::raw(format!(
-                "in {} tok · out {} tok · cached {}",
-                r.prompt_tokens, r.decoded, r.cached
-            )),
-        ]));
+    if let Some(r) = runner.filter(|r| r.processing) {
+        lines.push(measure(
+            lang.text("Active request", "当前请求"),
+            format!(
+                "{} {} · {} {} · {} {}",
+                lang.text("in", "输入"),
+                r.prompt_tokens,
+                lang.text("out", "输出"),
+                r.decoded,
+                lang.text("cached", "缓存"),
+                r.cached
+            ),
+            C_CYAN,
+        ));
     }
     f.render_widget(Paragraph::new(lines), chunks[3]);
 }
 
-fn draw_sys_panel(f: &mut Frame, area: Rect, snap: &Snapshot) {
+fn draw_sys_panel(f: &mut Frame, area: Rect, snap: &Snapshot, lang: TuiLanguage) {
     let sys = snap.win.as_ref();
-    let title = format!(
-        " SYSTEM · CPU/RAM {} ",
-        sys.and_then(|s| s.cpu.name.as_deref())
-            .map(|n| n.chars().take(18).collect::<String>())
-            .unwrap_or_default()
+    let block = panel(
+        format!(
+            " {} · {} ",
+            lang.text("System", "系统"),
+            sys.and_then(|s| s.cpu.name.as_deref())
+                .unwrap_or("CPU / RAM"),
+        ),
+        C_DIM,
     );
-    let block = Block::default()
-        .title(Span::styled(
-            title,
-            Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
-        ))
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(C_DIM));
     let inner = block.inner(area);
     f.render_widget(block, area);
-
     let Some(s) = sys else {
         f.render_widget(
-            Paragraph::new("Initializing system telemetry...").style(Style::default().fg(C_MUTED)),
+            Paragraph::new(lang.text("System telemetry unavailable", "系统遥测不可用"))
+                .style(Style::default().fg(C_MUTED))
+                .wrap(Wrap { trim: true }),
             inner,
         );
         return;
     };
 
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Length(2),
-            Constraint::Min(4),
-        ])
-        .split(inner);
+    let rows = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Length(2),
+        Constraint::Min(1),
+    ])
+    .split(inner);
+    gauge(
+        f,
+        rows[0],
+        format!(
+            "CPU {:.1}% ({} {})",
+            s.cpu.total,
+            s.cpu.logical,
+            lang.text("threads", "线程")
+        ),
+        Some(s.cpu.total / 100.0),
+        C_AMBER,
+    );
 
-    let cpu_ratio = (s.cpu.total / 100.0).clamp(0.0, 1.0);
-    let g_cpu = Gauge::default()
-        .gauge_style(Style::default().fg(C_AMBER).bg(Color::Rgb(8, 24, 20)))
-        .ratio(cpu_ratio)
-        .label(format!("CPU {:>4.1}% ({}T)", s.cpu.total, s.cpu.logical));
-    f.render_widget(g_cpu, rows[0]);
+    let used = s.mem.total.saturating_sub(s.mem.avail) as f64;
+    let total = s.mem.total as f64;
+    let ram = lang.text("RAM", "内存");
+    let ratio = (total > 0.0).then_some(used / total);
+    gauge(
+        f,
+        rows[1],
+        ratio.map_or_else(
+            || format!("{ram} —"),
+            |_| format!("{ram} {:.1}/{:.1} GiB", used / GIB, total / GIB),
+        ),
+        ratio,
+        if ratio.is_some_and(|v| v >= 0.9) {
+            C_RED
+        } else {
+            C_HUD
+        },
+    );
 
-    let ram_used = s.mem.total.saturating_sub(s.mem.avail) as f64;
-    let ram_tot = (s.mem.total as f64).max(1.0);
-    let ram_ratio = (ram_used / ram_tot).clamp(0.0, 1.0);
-    let gib = 1024.0 * 1024.0 * 1024.0;
-    let g_ram = Gauge::default()
-        .gauge_style(
-            Style::default()
-                .fg(if ram_ratio >= 0.90 { C_RED } else { C_HUD })
-                .bg(Color::Rgb(8, 24, 20)),
-        )
-        .ratio(ram_ratio)
-        .label(format!(
-            "RAM {:.1}/{:.1} GiB",
-            ram_used / gib,
-            ram_tot / gib
-        ));
-    f.render_widget(g_ram, rows[1]);
-
-    let rproc = s.procs.iter().find(|p| p.role == "runner");
     let mut info = vec![
-        Line::from(vec![
-            Span::styled("CPU Pwr : ", Style::default().fg(C_MUTED)),
-            Span::styled(
-                s.cpu
-                    .power
-                    .map(|p| format!("{p:.1} W (RAPL)"))
-                    .unwrap_or_else(|| "—".into()),
-                Style::default().fg(C_MAGENTA),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled("Faults  : ", Style::default().fg(C_MUTED)),
-            Span::raw(
-                s.mem
-                    .hard_faults
-                    .map(|h| format!("{h:.0} pg/s"))
-                    .unwrap_or_else(|| "—".into()),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled("Freq    : ", Style::default().fg(C_MUTED)),
-            Span::raw(
-                s.cpu
-                    .mhz
-                    .map(|m| format!("{m} MHz"))
-                    .unwrap_or_else(|| "—".into()),
-            ),
-        ]),
+        measure(
+            lang.text("CPU power", "CPU 功率"),
+            s.cpu
+                .power
+                .map_or_else(|| "—".into(), |p| format!("{p:.1} W")),
+            C_MAGENTA,
+        ),
+        measure(
+            lang.text("Hard page faults", "硬缺页"),
+            s.mem
+                .hard_faults
+                .map_or_else(|| "—".into(), |h| format!("{h:.0} /s")),
+            C_HUD,
+        ),
+        measure(
+            lang.text("Frequency", "频率"),
+            s.cpu.mhz.map_or_else(|| "—".into(), |m| format!("{m} MHz")),
+            C_HUD,
+        ),
     ];
-    if let Some(rp) = rproc {
-        info.push(Line::from(vec![
-            Span::styled("Runner  : ", Style::default().fg(C_CYAN)),
-            Span::raw(format!(
+    if let Some(proc) = active_runner(snap).and_then(|r| s.procs.iter().find(|p| p.pid == r.pid)) {
+        info.push(measure(
+            lang.text("Runner", "推理进程"),
+            format!(
                 "#{} {:.1}% · {:.2} GiB",
-                rp.pid,
-                rp.cpu,
-                rp.ws as f64 / gib
-            )),
-        ]));
+                proc.pid,
+                proc.cpu,
+                proc.ws as f64 / GIB
+            ),
+            C_CYAN,
+        ));
     }
     f.render_widget(Paragraph::new(info), rows[2]);
 }
 
-fn draw_flight_log(f: &mut Frame, area: Rect, snap: &Snapshot, scroll: usize) {
-    let header = Row::new([
-        "Time", "Src", "In", "Out", "TTFT", "Prefill", "Decode", "Total", "Energy", "tok/J",
-        "Status",
-    ])
-    .style(Style::default().fg(C_MUTED).add_modifier(Modifier::BOLD));
+fn draw_flight_log(f: &mut Frame, area: Rect, snap: &Snapshot, scroll: usize, lang: TuiLanguage) {
+    let block = panel(
+        format!(" {} ", lang.text("Inference flight log", "推理飞行日志")),
+        C_DIM,
+    );
+    if snap.sorties.is_empty() {
+        f.render_widget(
+            Paragraph::new(lang.text("No observed requests yet", "暂无已观测的请求"))
+                .style(Style::default().fg(C_MUTED))
+                .block(block),
+            area,
+        );
+        return;
+    }
 
-    let rows: Vec<Row> = snap
+    let wide = area.width >= 90;
+    let headers = if wide {
+        vec![
+            lang.text("Time", "时间"),
+            lang.text("Source", "来源"),
+            lang.text("Input", "输入"),
+            lang.text("Output", "输出"),
+            "TTFT",
+            lang.text("Prefill", "预填充"),
+            lang.text("Decode", "解码"),
+            lang.text("Total", "总时长"),
+            lang.text("Energy", "能量"),
+            "tok/J",
+            lang.text("Status", "状态"),
+        ]
+    } else {
+        vec![
+            lang.text("Time", "时间"),
+            lang.text("Output", "输出"),
+            "TTFT",
+            lang.text("Decode", "解码"),
+            lang.text("Status", "状态"),
+        ]
+    };
+    let header = Row::new(headers).style(Style::default().fg(C_MUTED).add_modifier(Modifier::BOLD));
+    let rows = snap
         .sorties
         .iter()
         .skip(scroll)
-        .take(20)
+        .take(area.height.saturating_sub(3) as usize)
         .map(|s| {
-            let tm = Local
+            let time = Local
                 .timestamp_millis_opt(s.start)
                 .single()
-                .map(|dt| dt.format("%H:%M:%S").to_string())
-                .unwrap_or_else(|| "--:--:--".into());
-            let eff = if s.energy_j > 0.0 && s.decoded > 0 {
-                format!("{:.3}", s.decoded as f64 / s.energy_j)
-            } else {
-                "—".into()
-            };
-            let (st_txt, st_col) = if s.truncated {
-                ("TRUNC", C_RED)
+                .map_or_else(|| "--:--:--".into(), |dt| dt.format("%H:%M:%S").to_string());
+            let (status, color) = if s.truncated {
+                (lang.text("Truncated", "已截断"), C_RED)
             } else if s.cancelled == Some(true) {
-                ("ABORT", C_AMBER)
+                (lang.text("Cancelled", "已取消"), C_AMBER)
             } else if !s.exact {
-                ("EST", C_AMBER)
+                (lang.text("Estimated", "估算"), C_AMBER)
             } else {
-                ("OK", C_HUD)
+                (lang.text("Logged", "日志实测"), C_HUD)
             };
-            Row::new(vec![
-                Cell::from(tm),
-                Cell::from(if s.src == "test" { "TEST" } else { "EXT" })
-                    .style(Style::default().fg(C_CYAN)),
-                Cell::from(s.prompt_tokens.to_string()),
-                Cell::from(s.decoded.to_string()),
-                Cell::from(
-                    s.ttft
-                        .map(|v| format!("{v:.2}s"))
-                        .unwrap_or_else(|| "—".into()),
-                ),
-                Cell::from(
-                    s.pp_rate
-                        .map(|v| format!("{v:.1}"))
-                        .unwrap_or_else(|| "—".into()),
-                ),
-                Cell::from(
-                    s.tg_rate
-                        .map(|v| format!("{v:.1}"))
-                        .unwrap_or_else(|| "—".into()),
-                )
-                .style(Style::default().fg(C_HUD).add_modifier(Modifier::BOLD)),
-                Cell::from(format!(
-                    "{:.1}s",
-                    s.runner_ms.map(|m| m / 1000.0).unwrap_or(s.total)
-                )),
-                Cell::from(format!("{:.0}J", s.energy_j)),
-                Cell::from(eff),
-                Cell::from(st_txt).style(Style::default().fg(st_col)),
-            ])
-        })
-        .collect();
 
-    let widths = [
-        Constraint::Length(9),
-        Constraint::Length(5),
-        Constraint::Length(7),
-        Constraint::Length(7),
-        Constraint::Length(7),
-        Constraint::Length(8),
-        Constraint::Length(8),
-        Constraint::Length(7),
-        Constraint::Length(8),
-        Constraint::Length(7),
-        Constraint::Length(6),
-    ];
-
-    let table = Table::new(rows, widths).header(header).block(
-        Block::default()
-            .title(Span::styled(
-                " FLIGHT LOG (Sorties) ",
-                Style::default().fg(C_HUD).add_modifier(Modifier::BOLD),
-            ))
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(C_DIM)),
+            let output = Cell::from(s.decoded.to_string());
+            let ttft = Cell::from(s.ttft.map_or_else(|| "—".into(), |v| format!("{v:.2}s")));
+            let decode = Cell::from(s.tg_rate.map_or_else(|| "—".into(), |v| format!("{v:.1}")))
+                .style(Style::default().fg(C_HUD).add_modifier(Modifier::BOLD));
+            let status = Cell::from(status).style(Style::default().fg(color));
+            if wide {
+                let source = if s.src == "test" {
+                    lang.text("Test", "试跑")
+                } else {
+                    lang.text("External", "外部")
+                };
+                let measured_energy = (s.energy_j > 0.0).then_some(s.energy_j);
+                Row::new(vec![
+                    Cell::from(time),
+                    Cell::from(source).style(Style::default().fg(C_CYAN)),
+                    Cell::from(s.prompt_tokens.to_string()),
+                    output,
+                    ttft,
+                    Cell::from(s.pp_rate.map_or_else(|| "—".into(), |v| format!("{v:.1}"))),
+                    decode,
+                    Cell::from(format!(
+                        "{:.1}s",
+                        s.runner_ms.map_or(s.total, |m| m / 1000.0)
+                    )),
+                    Cell::from(measured_energy.map_or_else(|| "—".into(), |j| format!("{j:.0}J"))),
+                    Cell::from(
+                        measured_energy
+                            .map_or_else(|| "—".into(), |j| format!("{:.3}", s.decoded as f64 / j)),
+                    ),
+                    status,
+                ])
+            } else {
+                Row::new(vec![Cell::from(time), output, ttft, decode, status])
+            }
+        });
+    let columns = if wide {
+        vec![8, 8, 6, 6, 7, 7, 6, 7, 7, 6, 9]
+    } else {
+        vec![8, 6, 7, 6, 9]
+    };
+    f.render_widget(
+        Table::new(rows, columns.into_iter().map(Constraint::Length))
+            .header(header)
+            .block(block),
+        area,
     );
-    f.render_widget(table, area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unicode_sse_data_without_touching_partial_bytes() {
+        let mut snap = Snapshot::default();
+        snap.models.push(serde_json::json!({"name": "模型"}));
+        let payload = format!("data: {}\r", serde_json::to_string(&snap).unwrap());
+        let parsed = parse_sse_snapshot(payload.as_bytes()).unwrap();
+        assert_eq!(parsed.models[0]["name"], "模型");
+        assert!(parse_sse_snapshot(b": heartbeat").is_none());
+    }
 }

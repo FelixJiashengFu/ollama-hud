@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -15,7 +16,7 @@ static WIN_USER_RX: LazyLock<Regex> =
 static MAC_USER_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(/Users/)[^/\s]+").unwrap());
 static LINUX_USER_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(/home/)[^/\s]+").unwrap());
 
-/// Replaces local usernames inside paths so exported recordings are privacy-safe.
+/// Masks usernames in common home directory paths.
 pub fn sanitize_string(s: &str) -> String {
     let s1 = WIN_USER_RX.replace_all(s, "${1}you");
     let s2 = MAC_USER_RX.replace_all(&s1, "${1}you");
@@ -52,12 +53,18 @@ pub struct RecordingFile {
     pub flights: Vec<FlightRecord>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FlightRecorder {
     active: bool,
     started_at: Option<i64>,
     frames: Vec<Snapshot>,
     max_frames: usize,
+}
+
+impl Default for FlightRecorder {
+    fn default() -> Self {
+        Self::new(7200)
+    }
 }
 
 impl FlightRecorder {
@@ -71,6 +78,9 @@ impl FlightRecorder {
     }
 
     pub fn start(&mut self, now_ms: i64) {
+        if self.active {
+            return;
+        }
         self.frames.clear();
         self.active = true;
         self.started_at = Some(now_ms);
@@ -84,6 +94,10 @@ impl FlightRecorder {
         self.active
     }
 
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
     pub fn push(&mut self, snap: Snapshot) {
         if !self.active {
             return;
@@ -91,12 +105,15 @@ impl FlightRecorder {
         if self.frames.len() < self.max_frames {
             self.frames.push(snap);
         }
+        if self.frames.len() >= self.max_frames {
+            self.stop();
+        }
     }
 
     pub fn status(&self, now_ms: i64) -> RecorderStatus {
         let duration_sec = match (self.started_at, self.frames.last()) {
-            (Some(start), _) if self.active => ((now_ms - start).max(0) as f64) / 1000.0,
-            (Some(start), Some(last)) => ((last.t - start).max(0) as f64) / 1000.0,
+            (Some(start), _) if self.active => now_ms.saturating_sub(start).max(0) as f64 / 1000.0,
+            (Some(start), Some(last)) => last.t.saturating_sub(start).max(0) as f64 / 1000.0,
             _ => 0.0,
         };
         RecorderStatus {
@@ -117,11 +134,10 @@ impl FlightRecorder {
         let mut lookup: HashMap<String, String> = HashMap::new();
         let mut next_id = 0usize;
 
-        let mut intern = |prefix: &str, mut val: Value| -> Value {
+        let mut intern = |prefix: &str, val: Value| -> Value {
             if val.is_null() {
                 return Value::Null;
             }
-            sanitize_value(&mut val);
             let serialized = serde_json::to_string(&val).unwrap_or_default();
             if serialized.len() < 48 {
                 return val;
@@ -191,15 +207,26 @@ impl FlightRecorder {
         history: &[HistoryPoint],
         flights: &[FlightRecord],
     ) -> Result<usize> {
+        anyhow::ensure!(
+            !self.frames.is_empty(),
+            "the recorder has not captured any frames"
+        );
         let bundle = self.export_bundle(history, flights);
         let frames = bundle.frames.len();
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let mut pending = tempfile::NamedTempFile::new_in(parent)?;
         {
-            std::fs::create_dir_all(parent)?;
+            let mut writer = BufWriter::new(pending.as_file_mut());
+            serde_json::to_writer(&mut writer, &bundle)?;
+            writer.flush()?;
         }
-        let json = serde_json::to_string(&bundle)?;
-        std::fs::write(path, json)?;
+        pending
+            .persist(path)
+            .with_context(|| format!("failed to replace recording at {}", path.display()))?;
         Ok(frames)
     }
 }
@@ -221,13 +248,15 @@ impl LoadedRecording {
             .with_context(|| format!("invalid recording JSON: {}", path.display()))?;
 
         let mut frames = Vec::with_capacity(rec.frames.len());
-        for mut fv in rec.frames {
-            resolve_refs(&mut fv, &rec.statics);
+        for (idx, mut fv) in rec.frames.into_iter().enumerate() {
+            resolve_refs(&mut fv, &rec.statics, 0, &mut 250_000)
+                .with_context(|| format!("failed to resolve statics in frame {}", idx + 1))?;
             let snap: Snapshot =
                 serde_json::from_value(fv).context("failed to decode frame into Snapshot")?;
             frames.push(snap);
         }
         anyhow::ensure!(!frames.is_empty(), "recording contains zero frames");
+        frames.sort_by_key(|frame| frame.t);
 
         Ok(Self {
             recorded_at: rec.recorded_at,
@@ -240,42 +269,43 @@ impl LoadedRecording {
     pub fn duration_ms(&self) -> i64 {
         let first = self.frames.first().map(|f| f.t).unwrap_or(0);
         let last = self.frames.last().map(|f| f.t).unwrap_or(first);
-        (last - first).max(1000) + 1000
+        last.saturating_sub(first).max(1000).saturating_add(1000)
     }
 
     /// Returns a wall-clock shifted copy of frame `idx` by offset `off_ms`.
     pub fn shifted_frame(&self, idx: usize, off_ms: i64) -> Snapshot {
         let mut s = self.frames[idx].clone();
-        s.t += off_ms;
-        s.link.since += off_ms;
-        s.energy.t += off_ms;
+        let shift = |t: &mut i64| *t = t.saturating_add(off_ms);
+        shift(&mut s.t);
+        shift(&mut s.link.since);
+        shift(&mut s.energy.t);
         if let Some(win) = &mut s.win {
-            win.t += off_ms;
+            shift(&mut win.t);
             for p in &mut win.procs {
                 shift_iso(&mut p.started, off_ms);
             }
         }
         if let Some(h) = &mut s.hist {
-            h.t += off_ms;
+            shift(&mut h.t);
         }
         for g in &mut s.gpus {
-            g.t += off_ms;
+            shift(&mut g.t);
         }
         for so in &mut s.sorties {
-            so.start += off_ms;
-            so.end += off_ms;
+            shift(&mut so.start);
+            shift(&mut so.end);
         }
         for r in &mut s.runners {
             if let Some(so) = &mut r.sortie {
-                so.t0 += off_ms;
+                shift(&mut so.t0);
                 if let Some(tf) = &mut so.t_first {
-                    *tf += off_ms;
+                    shift(tf);
                 }
             }
             if let Some(l) = &mut r.load
                 && let Some(st) = &mut l.started_at
             {
-                *st += off_ms;
+                shift(st);
             }
         }
         for m in &mut s.models {
@@ -296,37 +326,47 @@ impl LoadedRecording {
 fn shift_iso(opt: &mut Option<String>, off_ms: i64) {
     if let Some(s) = opt
         && let Ok(dt) = DateTime::parse_from_rfc3339(s)
+        && let Some(offset) = chrono::Duration::try_milliseconds(off_ms)
+        && let Some(shifted) = dt.with_timezone(&Utc).checked_add_signed(offset)
     {
-        let shifted = dt.with_timezone(&Utc) + chrono::Duration::milliseconds(off_ms);
         *s = shifted.to_rfc3339();
     }
 }
 
-fn resolve_refs(val: &mut Value, statics: &HashMap<String, Value>) {
+fn resolve_refs(
+    val: &mut Value,
+    statics: &HashMap<String, Value>,
+    depth: usize,
+    remaining: &mut usize,
+) -> Result<()> {
+    anyhow::ensure!(
+        depth < 128 && *remaining > 0,
+        "recording frame exceeds reference expansion limits"
+    );
+    *remaining -= 1;
     match val {
         Value::Object(map) => {
             if map.len() == 1
                 && let Some(Value::String(key)) = map.get("$ref")
-                && let Some(target) = statics.get(key)
             {
-                *val = target.clone();
-                resolve_refs(val, statics);
-                return;
+                let target = statics
+                    .get(key)
+                    .with_context(|| format!("unknown static reference {key}"))?;
+                val.clone_from(target);
+                return resolve_refs(val, statics, depth + 1, remaining);
             }
-            let keys: Vec<String> = map.keys().cloned().collect();
-            for k in keys {
-                if let Some(child) = map.get_mut(&k) {
-                    resolve_refs(child, statics);
-                }
+            for child in map.values_mut() {
+                resolve_refs(child, statics, depth + 1, remaining)?;
             }
         }
         Value::Array(arr) => {
             for item in arr {
-                resolve_refs(item, statics);
+                resolve_refs(item, statics, depth + 1, remaining)?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 pub fn summarize_recording(path: &Path) -> Result<Value> {
@@ -414,5 +454,37 @@ mod tests {
             .flat_map(|f| f.runners.iter())
             .any(|r| r.load.as_ref().and_then(|l| l.layers_total).is_some());
         assert!(has_load);
+    }
+
+    #[test]
+    fn resolves_refs_and_rejects_missing_or_recursive_statics() {
+        let statics = HashMap::from([
+            ("valid".into(), json!(["resolved"])),
+            ("loop".into(), json!({ "$ref": "loop" })),
+        ]);
+        let mut valid = json!({ "$ref": "valid" });
+        resolve_refs(&mut valid, &statics, 0, &mut 256).unwrap();
+        assert_eq!(valid, json!(["resolved"]));
+        for invalid in ["missing", "loop"] {
+            assert!(resolve_refs(&mut json!({ "$ref": invalid }), &statics, 0, &mut 256).is_err());
+        }
+    }
+
+    #[test]
+    fn repeated_start_keeps_the_active_recording_and_cap_stops_it() {
+        let mut recorder = FlightRecorder::new(2);
+        recorder.start(1000);
+        recorder.push(Snapshot {
+            t: 1250,
+            ..Default::default()
+        });
+        recorder.start(1400);
+        recorder.push(Snapshot {
+            t: 1500,
+            ..Default::default()
+        });
+        assert_eq!(recorder.frame_count(), 2);
+        assert!(!recorder.is_active());
+        assert_eq!(recorder.status(5000).duration_sec, 0.5);
     }
 }

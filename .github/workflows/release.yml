@@ -45,14 +45,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Package (tar.gz)
         if: matrix.archive == 'tar.gz'
         run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/${{ matrix.bin }} dist/
-          cp start-cockpit.sh README.md LICENSE dist/
+          cp start-cockpit.sh README.md README.zh-CN.md LICENSE dist/
+          cp -r demo docs dist/
           tar -czf ollama-hud-${{ matrix.target }}.tar.gz -C dist .
 
       - name: Package (zip)
@@ -61,7 +62,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/${{ matrix.target }}/release/${{ matrix.bin }} dist/
-          Copy-Item Start-Cockpit.cmd, README.md, LICENSE dist/
+          Copy-Item Start-Cockpit.cmd, README.md, README.zh-CN.md, LICENSE dist/
+          Copy-Item demo, docs dist/ -Recurse
           Compress-Archive -Path dist/* -DestinationPath ollama-hud-${{ matrix.target }}.zip
 
       - uses: actions/upload-artifact@v4

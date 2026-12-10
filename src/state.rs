@@ -25,6 +25,7 @@ const MAX_RECORD_FRAMES: usize = 7200; // ~30 min at 250ms
 pub struct ActiveSortie {
     pub t0: i64,
     pub task_id: Option<i64>,
+    pub slot_id: Option<i64>,
     pub t_first: Option<i64>,
     pub dec_first: u64,
     pub t_last: i64,
@@ -139,6 +140,14 @@ impl EngineState {
             if so.is_final == Some(true) {
                 continue;
             }
+            if self
+                .log_parser
+                .get_load(so.port)
+                .and_then(|load| load.started_at)
+                .is_some_and(|started_at| so.start < started_at)
+            {
+                continue;
+            }
             if let Some(load) = self.log_parser.get_load_mut(so.port)
                 && let (Some(started_at), Some(load_sec)) = (load.started_at, load.load_seconds)
             {
@@ -146,8 +155,8 @@ impl EngineState {
                     .load_claimed_by
                     .as_deref()
                     .is_none_or(|c| c == so.id.as_str());
-                let load_done = started_at + (load_sec * 1000.0) as i64;
-                if claimed_ok && so.start >= started_at && (so.start - load_done) < 5000 {
+                let load_done = started_at.saturating_add((load_sec * 1000.0) as i64);
+                if claimed_ok && so.start.saturating_sub(load_done) < 5000 {
                     so.load = Some(load_sec);
                     load.load_claimed_by = Some(so.id.clone());
                 }
@@ -185,11 +194,6 @@ impl EngineState {
                 so.tg_rate = Some(tg_tok as f64 / (tg_ms / 1000.0));
                 so.tpot_ms = Some(tg_ms / tg_tok as f64);
             }
-            if let (Some(pp_ms), Some(tg_ms), Some(tg_tok)) = (t.pp_ms, t.tg_ms, t.tg_tokens)
-                && tg_tok > 0
-            {
-                so.ttft = Some((pp_ms + tg_ms / tg_tok as f64) / 1000.0);
-            }
             if let Some(total_ms) = t.total_ms {
                 so.runner_ms = Some(total_ms);
             }
@@ -199,7 +203,7 @@ impl EngineState {
             if t.cancelled == Some(true) {
                 so.cancelled = Some(true);
             }
-            so.exact = t.pp_ms.is_some() || t.tg_ms.is_some();
+            so.exact = so.prefill_ms.is_some() || so.decode_ms.is_some();
             if t.final_tokens.is_some() || t.cancelled == Some(true) {
                 so.is_final = Some(true);
             }
@@ -208,12 +212,12 @@ impl EngineState {
 
     pub fn sample_history(&mut self) {
         let now = Utc::now().timestamp_millis();
-        let active = self
+        let active_processing = self
             .runners
             .values()
-            .find(|r| r.processing)
-            .or_else(|| self.runners.values().next());
-        let active_processing = self.runners.values().find(|r| r.processing);
+            .filter(|r| r.processing)
+            .min_by_key(|r| r.pid);
+        let active = active_processing.or_else(|| self.runners.values().min_by_key(|r| r.pid));
 
         let gpus: Vec<&GpuInfo> = self.gpus.values().collect();
         let g0 = gpus.first().copied();
@@ -269,7 +273,7 @@ impl EngineState {
     }
 
     pub fn push_sortie(&mut self, mut rec: SortieRecord) {
-        if rec.model.is_none() {
+        if rec.model.is_none() && self.models.len() == 1 {
             rec.model = self
                 .models
                 .first()
@@ -290,6 +294,7 @@ pub struct AppState {
     pub tx: broadcast::Sender<String>,
     pub http: reqwest::Client,
     pub ollama_url: String,
+    pub ollama_local: bool,
     pub log_path: PathBuf,
     pub lan: bool,
     pub access_key: String,
@@ -313,14 +318,26 @@ impl AppState {
         let (tx, _) = broadcast::channel(64);
         let http = reqwest::Client::builder()
             .no_proxy()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
             .pool_idle_timeout(std::time::Duration::from_secs(30))
             .build()
             .expect("reqwest client");
+        let ollama_local = reqwest::Url::parse(&ollama_url).is_ok_and(|url| {
+            url.host_str().is_some_and(|host| {
+                host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+                    || host
+                        .trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.to_canonical().is_loopback())
+            })
+        });
         Arc::new(Self {
             inner: Arc::new(RwLock::new(EngineState::new(flight_store))),
             tx,
             http,
             ollama_url,
+            ollama_local,
             log_path,
             lan,
             access_key,
@@ -403,10 +420,14 @@ impl AppState {
             active_pid,
             sorties: st.sorties.iter().take(30).cloned().collect(),
             energy: st.energy.snapshot_at(now),
-            log: LogStatus {
-                ok: st.log_parser.ok,
-                err: st.log_parser.err.clone(),
-                path: self.log_path.display().to_string(),
+            log: if self.ollama_local {
+                LogStatus {
+                    ok: st.log_parser.ok,
+                    err: st.log_parser.err.clone(),
+                    path: self.log_path.display().to_string(),
+                }
+            } else {
+                LogStatus::default()
             },
             hist: st.history.back().cloned(),
             engine: Some(self.engine_meta(&st, now)),
@@ -425,10 +446,13 @@ impl AppState {
     }
 
     pub fn sync_runners_from_procs(self: &Arc<Self>, procs: &[ProcessTelemetryWire]) {
+        if !self.ollama_local {
+            return;
+        }
         let mut to_spawn: Vec<(u32, u16)> = Vec::new();
         {
             let mut st = self.inner.write().expect("state lock");
-            let mut seen = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             for p in procs {
                 if p.role != "runner" {
                     continue;
@@ -436,13 +460,14 @@ impl AppState {
                 let Some(port) = p.port else {
                     continue;
                 };
-                seen.push(p.pid);
-                if let std::collections::hash_map::Entry::Vacant(e) = st.runners.entry(p.pid) {
+                seen.insert(p.pid);
+                if st.runners.get(&p.pid).is_none_or(|r| r.port != port) {
                     let track = RunnerTrack::new(p.pid, port, p.cmd.clone().unwrap_or_default());
-                    e.insert(track);
+                    st.runners.insert(p.pid, track);
                     to_spawn.push((p.pid, port));
                 }
             }
+            st.runners.retain(|pid, _| *pid == 0 || seen.contains(pid));
             // Also keep synthetic log-discovered runner (pid 0) if no OS runner exists for that port
             let log_port = st.log_parser.current_port;
             let has_os_runner_for_log_port =
@@ -451,16 +476,15 @@ impl AppState {
                 && !has_os_runner_for_log_port
                 && let Some(lp) = log_port
             {
-                seen.push(0);
                 let need_new = st.runners.get(&0).is_none_or(|r| r.port != lp);
                 if need_new {
                     let track = RunnerTrack::new(0, lp, format!("llama-server --port {lp}"));
                     st.runners.insert(0, track);
                     to_spawn.push((0, lp));
                 }
+            } else {
+                st.runners.remove(&0);
             }
-
-            st.runners.retain(|pid, _| seen.contains(pid));
         }
 
         for (pid, port) in to_spawn {
@@ -471,9 +495,19 @@ impl AppState {
         }
     }
 
-    pub fn record_flight(&self, rec: FlightRecord) {
+    pub fn record_flight(&self, rec: FlightRecord) -> std::io::Result<()> {
         let mut st = self.inner.write().expect("state lock");
-        st.flight_store.record(rec);
+        st.flight_store.record(rec)
+    }
+
+    pub fn save_recording(&self, path: &std::path::Path) -> anyhow::Result<usize> {
+        let mut st = self.inner.write().expect("state lock");
+        let history: Vec<_> = st.history.iter().cloned().collect();
+        let frames = st
+            .recorder
+            .save_to_file(path, &history, st.flight_store.list())?;
+        st.recorder.stop();
+        Ok(frames)
     }
 
     pub fn listen_port(&self) -> u16 {
@@ -546,5 +580,38 @@ mod tests {
             flags.get("--ctx-size").and_then(|v| v.as_str()),
             Some("8192")
         );
+    }
+
+    #[test]
+    fn remote_ollama_keeps_host_log_and_runner_out_of_snapshot() {
+        let state = AppState::new(
+            "https://ollama.example.com".to_owned(),
+            PathBuf::from("host-log"),
+            false,
+            String::new(),
+            String::new(),
+            false,
+            FlightStore::in_memory(),
+        );
+        state.sync_runners_from_procs(&[ProcessTelemetryWire {
+            pid: 42,
+            role: "runner".to_owned(),
+            port: Some(48888),
+            ..Default::default()
+        }]);
+        let snap = state.build_snapshot();
+        assert!(snap.runners.is_empty());
+        assert!(snap.log.path.is_empty());
+    }
+
+    #[test]
+    fn does_not_guess_model_when_multiple_models_are_loaded() {
+        let mut state = EngineState::new(FlightStore::in_memory());
+        state.models = vec![
+            serde_json::json!({"name": "one"}),
+            serde_json::json!({"name": "two"}),
+        ];
+        state.push_sortie(SortieRecord::default());
+        assert!(state.sorties[0].model.is_none());
     }
 }

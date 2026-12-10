@@ -1,0 +1,283 @@
+# Ollama 座舱
+
+[English](README.md) · **简体中文** · [网页回放演示](https://felixjiashengfu.github.io/ollama-hud/) · [Hugging Face 镜像](https://huggingface.co/spaces/felixfufu723/ollama-hud) · [GitHub 发布页](https://github.com/FelixJiashengFu/ollama-hud/releases)
+
+[![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
+[![MIT 许可证](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+Ollama 座舱是用 Rust 编写的 Ollama 遥测面板。在网页或终端里查看一次请求处于模型加载、提示词预填充还是逐词元解码阶段。你可以比较解码速度与首词元延迟，在运行时提供数据的情况下检查显存与 KV 缓存的分配情况，也可以录制会话留待复盘。[Ollama](https://ollama.com/)
+
+## 一段录制能告诉你什么
+
+![英文驾驶舱回放 Gemma 4 的解码阶段，主仪表显示吞吐、上下文和显存用量](docs/views/cockpit.webp)
+
+内置回放录自 NVIDIA RTX 2080（8 GiB 显存）与 AMD Ryzen 9 9950X3D 运行 `gemma4:12b-it-qat` 的会话。文件内的 **56 帧快照覆盖 56.852 秒**，另有 600 个历史采样点和两条试飞记录。其中一次请求在开始生成前加载了 51 秒以上。回放摘要的循环时长为 57.9 秒（含末帧停留的一秒），解码瞬时峰值为 20.57 tok/s。表格给出两次请求各自的平均速度。
+
+| 录制中的请求 | 模型加载 | 首词元延迟 | 预填充 | 解码 | 输出词元数 | 录制中的 CPU 与 GPU 能耗 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 加载较快 | 0.006 秒 | 0.445 秒 | 90.09 tok/s | 16.32 tok/s | 328 | 5,017 J |
+| 加载较慢 | 51.78 秒 | 52.36 秒 | 75.41 tok/s | 14.01 tok/s | 324 | 10,862 J |
+
+两条记录的 `cold` 均为 `false`，表格描述的是实际观测到的加载时差。要归因或比较机器，请控制变量并重复测量。数据取自文件中的两条 `flights` 记录。[内置录制](demo/demo.json)
+
+```sh
+ollama-hud replay-info demo/demo.json
+ollama-hud serve --open --replay demo/demo.json
+ollama-hud tui --replay demo/demo.json
+```
+
+公开演示直接在浏览器中回放内置文件。本地运行 `serve --replay` 时，浏览器、终端客户端和 HTTP 接口都能读取同一段回放。要测量自己的机器，请启动实时模式。
+
+## 安装与快速开始
+
+### 回放样本或监控本机
+
+从源码编译需要 Rust 1.88 或更新版本。回放可以独立运行。要进行实时监控，请启动本机 Ollama 并准备任意一个已安装模型。以下命令以 `qwen3:4b` 为例。[安装 Rust](https://rustup.rs/)
+
+```sh
+git clone https://github.com/FelixJiashengFu/ollama-hud.git
+cd ollama-hud
+
+# 回放录制会话
+cargo run --locked --release -- serve --open --replay demo/demo.json
+
+# 或另行启动实时监控
+cargo run --locked --release -- serve --open
+```
+
+请使用终端打印的本机访问地址，通常是 <http://127.0.0.1:8765/>。无桌面的机器可省略 `--open`。在另一终端运行下列命令，或通过网页生成面板发起推理。
+
+```sh
+ollama pull qwen3:4b
+ollama run qwen3:4b
+```
+
+执行 `cargo install --path . --locked` 可把程序安装到 Cargo 的可执行文件目录。源码仓库还提供 macOS 和 Linux 的 `./start-cockpit.sh`，以及 Windows 的 `Start-Cockpit.cmd`。启动脚本默认打开仅限本机访问的网页。需要手机访问时，请显式传入 `--open --lan`。从源码仓库启动时，Windows 脚本可回退到旧版 Deno 与 PowerShell 服务，为网页提供实时遥测、生成和历史曲线。终端界面、录制、Prometheus 和跨设备持久化试飞记录由 Rust 引擎提供。
+
+### 发布包构建目标
+
+源码方式可以独立使用。由版本标签触发的工作流会打包二进制文件、内置回放、双语 README、文档资源和对应平台的启动脚本。如果发布页已提供当前版本的压缩包，解压后在 macOS 或 Linux 上运行 `./ollama-hud --open`，在 Windows PowerShell 中运行 `.\ollama-hud.exe --open`。可使用发布页中的 `SHA256SUMS.txt` 校验下载文件。
+
+| 平台 | 构建目标 | 压缩包名称 |
+| --- | --- | --- |
+| Windows x64 | `x86_64-pc-windows-msvc` | `ollama-hud-x86_64-pc-windows-msvc.zip` |
+| macOS Apple Silicon | `aarch64-apple-darwin` | `ollama-hud-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `x86_64-apple-darwin` | `ollama-hud-x86_64-apple-darwin.tar.gz` |
+| Linux x64 | `x86_64-unknown-linux-gnu` | `ollama-hud-x86_64-unknown-linux-gnu.tar.gz` |
+
+[GitHub 发布页](https://github.com/FelixJiashengFu/ollama-hud/releases) · [构建与打包工作流](.github/workflows/release.yml)
+
+## 网页面板和语言切换
+
+使用 **布局** 选择器切换视图，使用语言按钮在简体中文和英文之间切换。偏好保存在当前浏览器中。切换视图会改变面板布局和信息密度，当前会话与数据源会继续运行。
+
+| 视图 | 适用场景 |
+| --- | --- |
+| **驾驶舱** | 通过战斗机平视显示器风格的主仪表，查看即时解码速度、GPU 负载和上下文用量。 |
+| **运行总览** | 浅色控制台中优先显示实时指标和近期试飞记录。 |
+| **基准实验室** | 把生成控制和最新遥测曲线放在一起，便于对比提示词、上下文和思考模式。 |
+| **紧凑模式** | 收起占用空间的表盘，在较小空间里容纳更多读数和表格。 |
+
+点击网页工具栏上的 **使用指南**，查看连接 Ollama、理解延迟和吞吐量、重复基准测试、诊断上下文与 KV 缓存压力、理解思考与工具调用、导出录制以及设置手机访问和 Prometheus 的步骤。界面术语会随语言切换。模型标签、API 字段名、计量单位和原始诊断文本保留来源中的写法。
+
+<details>
+<summary>查看另外三种视图如何呈现同一段录制</summary>
+
+| 运行总览 · 简体中文 | 基准实验室 · 英文 |
+| --- | --- |
+| ![浅色运行总览将遥测趋势与飞行记录并排展示](docs/views/operations.webp) | ![暖色基准实验室将录制中的试飞指标与遥测趋势、飞行记录并列](docs/views/bench.webp) |
+
+**紧凑模式 · 简体中文**
+
+![深色紧凑模式把 GPU、CPU 和模型详情放在同一行，下方为紧凑的飞行仪表](docs/views/compact.webp)
+
+截图取自内置遥测回放的不同瞬间。[打开网页回放演示](https://felixjiashengfu.github.io/ollama-hud/)
+
+</details>
+
+## 实用操作
+
+### 分开测量预填充与解码
+
+1. 在网页生成面板中选择一个模型，或使用 `bench`。对比时固定提示词、模型标签、上下文、思考模式和输出词元上限。
+2. 用 **短答** 观察响应速度，用 **中等输出** 观察较长的解码过程，用 **长输入** 观察预填充，用 **代码** 测试代码生成。
+3. 分别比较预填充速度、解码速度和首词元延迟。首词元延迟包含客户端等待时间，模型加载、排队和预填充都可能影响它。
+4. 重复执行同一任务，把热运行和先卸载再运行的数据分组。对比能耗时避免并发请求，并记下哪些功率通道能提供数据。
+
+```sh
+ollama run qwen3:4b "Reply with OK."
+ollama-hud bench --model qwen3:4b --presets sprint --repeat 3 --think off --json warm.json --csv warm.csv
+ollama-hud bench --model qwen3:4b --presets sprint --repeat 3 --think off --cold --json cold.json --csv cold.csv
+ollama-hud bench --model qwen3:4b --prompt "Give two practical uses of a ring buffer." --max-tokens 128 --ctx 4096
+```
+
+命令行会向 `/api/generate` 发出流式请求。TTFT 从发出请求开始计时，到收到首个非空的回答或思考片段为止。Ollama 在流的最后一个对象中提供生成相关的计数和计时。结果表列出单次运行的数据，汇总会合并成功的运行并给出解码均值、P50 和 P95。要计算某一工作负载的分位数，每份报告请选择一个预设。基准测试报告与面板中的试飞日志独立保存。`--cold` 会在每轮前请求卸载模型，并通过 `/api/ps` 确认模型已退出驻留列表。操作系统仍可能缓存模型文件。[Ollama 生成 API](https://docs.ollama.com/api/generate)
+
+### 排查变慢的原因
+
+| 现象 | 建议对照 |
+| --- | --- |
+| 等首个片段很久，后续生成速度正常 | 查看模型加载时间和预填充速度。长提示词和模型思考都会改变初始等待时间。 |
+| 相同模型和提示词下，解码速度变慢 | 比较 CPU/GPU 层分配、内存压力、可观测频率和温度。固定上下文和生成设置后，每次只改一个变量。 |
+| 上下文告警，或占用与预期不符 | 对比运行器上下文上限、模型声明的上限和请求设置。长对话、模板和思考内容都会占用可见文字之外的词元。 |
+| Ollama 可连接，但页面没有推理主机的 GPU 数据 | 如果 API 在远端，请在 Ollama 所在主机运行座舱，或连接那台主机上的座舱服务。 |
+| 功耗、层分配或缓存字段为空 | 检查驱动计数器或日志是否提供对应字段。空值表示当前采集器没有该项读数。 |
+
+### 观测思考与工具调用
+
+在 **试飞基准测试** 中，用同一个模型和提示词对比模型支持的思考设置。首词元延迟有时对应首段思考内容，它可能早于首段回答正文。模型要求使用命名思考档位时，可选择保持模型默认设置。要观察工具调用，请由外部客户端向 Ollama Chat API 发送带工具参数的请求，再查看座舱可读取的运行时遥测。内置试飞面板通过 Generate API 处理文本提示词。[思考设置](https://docs.ollama.com/capabilities/thinking) · [工具调用](https://docs.ollama.com/capabilities/tool-calling)
+
+### 筛选与导出飞行记录
+
+在 **飞行记录** 中按模型搜索或按请求来源筛选，比较内置试飞与其他客户端发出的请求。标为 **估算** 的记录使用运行器采样数据。点击 **导出** 可下载当前筛选结果的 CSV。两种界面语言使用相同的 CSV 列名，缺失的读数保留为空单元格。
+
+### 录制、回放和分享
+
+在网页工具栏上点击 **录制** 开始采样，点击 **停止并导出** 下载 JSON。命令行模式可以在启动时开启录制，并通过 Ctrl+C 正常退出和导出文件。在 Unix 系统上，服务收到 SIGTERM 时也会写出录制。
+
+```sh
+ollama-hud serve --record session.recording.json
+ollama-hud replay-info session.recording.json
+ollama-hud serve --open --replay session.recording.json --replay-speed 1.5
+```
+
+录制采集满 7,200 帧快照后自动停止，按默认 250 ms 推送间隔约为 30 分钟。快照仍在当前会话内时，也可以通过 `GET /api/record/export` 下载录制。回放文件还可能包含历史点、试飞摘要和运行时元数据。导出会遮盖常见文件路径中的用户名段。公开分享前，请检查文件中是否含有内部主机名、模型名和其他可识别信息。试飞日志按运行保存摘要，回放文件保留带时间戳的遥测快照。
+
+### 用手机查看
+
+1. 在 Ollama 主机上运行 `ollama-hud serve --open --lan`，并将两台设备连接到同一受信任网络。
+2. 在主机网页上打开 **手机访问** 并扫描本地生成的二维码。若主机有多张网卡，请选与手机同网段的地址。
+3. 如果主机防火墙提示访问授权，只允许目标专用网络。
+
+局域网模式监听所有 IPv4 网卡。首次扫码会用访问码换取带 HttpOnly 属性的 Cookie。持有访问码的客户端可以使用面板上的远程操作。内置服务使用 HTTP，请保管好访问码，并仅在受信任网络内使用。需要更换访问码时，停止进程、删除对应的 `.cockpit-key` 后重启。工作目录中的旧访问码文件优先于配置数据目录中的文件。
+
+## 终端界面
+
+```sh
+ollama-hud tui
+ollama-hud tui --replay demo/demo.json --lang zh --view focus
+ollama-hud tui --url http://192.168.1.10:8765 --key ACCESS_KEY
+```
+
+终端界面支持本地独立采集、文件回放，以及连接现有座舱服务。本地独立采集时传入 `--record PATH` 可以在启动时开启录制。请在你想观察的主机或网络上启动服务。也可通过环境变量 `COCKPIT_KEY` 为局域网连接提供访问码。
+
+| 按键 | 操作 |
+| --- | --- |
+| `Tab` | 在综合座舱、推理专注和飞行日志视图间循环切换。 |
+| `l` | 在简体中文和英文之间切换。 |
+| `p` 或 `Space` | 暂停或继续刷新界面，后台采集、回放与录制继续运行。 |
+| `↑` / `↓` 或 `k` / `j` | 滚动试飞记录。 |
+| `r` | 停止并保存通过 `--record <PATH>` 启动的独立录制，或对同一路径开始下一段录制。 |
+| `q`、`Esc` 或 Ctrl+C | 退出并保存尚未写出的独立录制。 |
+
+## 架构与数据来源
+
+```mermaid
+flowchart LR
+    O["Ollama API<br/>链路与已载入模型"] --> S["Rust 会话状态"]
+    L["本机运行器 /slots 与 /props<br/>server.log"] --> S
+    H["GPU、操作系统与进程采集"] --> S
+    S --> F["试飞记录与滚动历史"]
+    S --> R["回放录制"]
+    R --> S
+    S --> W["网页与远程终端<br/>SSE 快照"]
+    S --> T["独立终端界面"]
+    S --> P["JSON API 与 Prometheus"]
+```
+
+| 来源 | 采集内容 | 可用条件 |
+| --- | --- | --- |
+| Ollama `/api/ps`、`/api/version`、`/api/show`、`/api/tags` | 已加载模型、驻留状态、模型架构和元数据 | `/api/ps` 约每秒轮询一次。元数据在建连或需要时获取，并进行缓存。 |
+| 本机运行器 `/slots`、`/props` 和 `server.log` | 请求阶段、上下文、即时解码、模型分配和运行耗时 | 取决于运行器发现、接口字段、日志格式和权限。槽位轮询目标约为 200 ms，日志更新约为 500 ms。面板跟踪每个运行器的一个活跃槽位，因此并发请求的指标会按所跟踪的槽位呈现。 |
+| NVIDIA `nvidia-smi` | GPU 利用率、显存、温度、功耗、频率和其他受支持字段 | 受监控主机需要兼容的驱动和命令行工具。采集器会尝试当前驱动支持的查询字段。 |
+| Apple Silicon `ioreg`、Linux AMD DRM `sysfs` | Apple GPU 活动和统一内存分配，或 AMD 利用率、显存与已开放的传感器读数 | Apple GPU 使用共享系统内存，读数取决于 IOAccelerator 提供的字段。AMD 的读数依赖内核通过 sysfs 开放的可读驱动文件。 |
+| `sysinfo` 与平台专用系统计数器 | CPU、内存、交换空间、Ollama 进程占用、分页，以及可用的 CPU 封装功耗 | Windows PDH 能量计数器和 Linux powercap RAPL 的可用性取决于硬件、系统和权限。 |
+
+若要看到推理主机的 GPU、进程、日志和运行器遥测，请在推理主机上运行座舱。Ollama 使用本机环回地址时，引擎会读取本机日志和运行器内部接口。连接远端 Ollama 时，模型元数据来自远端 HTTP API，主机硬件读数来自运行座舱的机器。
+
+### 能耗口径与单位
+
+对相邻两次有效的 GPU 板卡功率采样，以 `(P₀ + P₁) / 2 × Δt` 计算新增能量，其中功率用瓦表示，采样间隔用秒表示。采集器跳过缺失采样以及超过十秒的采样间隔。CPU 能耗来自平台提供的封装级能量计数器变化量。有可用功率读数时，引擎最多外推两秒。单次请求的估算采用观测窗口两端的累计读数之差。进程共享这些硬件，因此同时推理或后台任务也可能贡献到同一段观测。合计 W 和 J 仅覆盖可用的 CPU 封装与 GPU 板卡通道，不含其他部件或电源转换损耗。比较 `tok/J` 时，请选用能耗通道覆盖一致的运行。`MiB` 与 `GiB` 使用二进制单位。
+
+## HTTP API 与 Prometheus
+
+访问启动时打印的地址。下列接口由 Rust 引擎提供，局域网客户端需要先完成认证。
+
+| 方法 | 路径 | 数据或操作 |
+| --- | --- | --- |
+| GET | `/api/health` | 引擎版本、平台、运行时间、录制状态和 Ollama 连通性。 |
+| GET | `/api/snapshot` | 当前遥测的 JSON 快照。 |
+| GET | `/api/stream` | 先发送初始快照，随后推送服务端事件（SSE）。默认间隔为 250 ms。 |
+| GET | `/api/history` | 最多 600 个历史点，实时模式下约每秒一个。 |
+| GET | `/api/flights`、`/api/stats` | 试飞记录及按模型汇总的数据。 |
+| POST、DELETE | `/api/flights` | 写入记录或清空记录库。 |
+| GET | `/api/lan` | 局域网配对信息，本机环回访问可获取配对地址和二维码。 |
+| POST | `/api/record/start`、`/api/record/stop` | 启动或停止录制。 |
+| GET | `/api/record/status`、`/api/record/export` | 查询录制进度或导出 JSON。 |
+| GET | `/metrics` | Prometheus 文本格式指标。 |
+| GET、POST | `/ollama/api/tags`、`/ollama/api/ps`、`/ollama/api/generate` | 实时模式下向 Ollama 转发模型列表和生成请求。模型列表与驻留查询使用 GET，生成使用 POST。 |
+
+```sh
+curl -fsS http://127.0.0.1:8765/api/health
+curl -fsS http://127.0.0.1:8765/api/snapshot
+curl -fsSN http://127.0.0.1:8765/api/stream
+```
+
+以下配置适用于和座舱服务部署在同一台机器上的 Prometheus。
+
+```yaml
+scrape_configs:
+  - job_name: ollama-hud
+    scrape_interval: 2s
+    static_configs:
+      - targets: ["127.0.0.1:8765"]
+```
+
+可先观察 `ollama_hud_decode_tokens_per_second`、`ollama_hud_models_loaded`、`ollama_hud_gpu_memory_used_mib` 和 `ollama_hud_gpu_power_watts`。Prometheus 内置的 `up` 表示抓取是否成功，`ollama_hud_up` 使用当前快照里的 Ollama 连通状态。回放时，该状态来自录制文件。`ollama_hud_replay` 在回放时为 `1`，实时模式下为 `0`。缺少某项硬件指标可能意味着对应计数器不可用。[指标定义](src/metrics.rs)
+
+如果图表只展示实时目标的解码速度，可用任务和实例标签匹配两组时间序列。
+
+```promql
+ollama_hud_decode_tokens_per_second{job="ollama-hud"}
+  and on (job, instance)
+ollama_hud_replay{job="ollama-hud"} == 0
+```
+
+## 配置与故障排查
+
+| 命令行选项 | 环境变量 | 默认值或行为 |
+| --- | --- | --- |
+| `serve --port` | `COCKPIT_PORT` | 默认 `8765`，最多继续检查之后 19 个端口。设为 `0` 时由操作系统分配端口。 |
+| `serve --lan` | `COCKPIT_LAN` | 默认关闭，服务只监听本机环回。 |
+| `--ollama` | `OLLAMA_HOST` | 实时模式默认为 `127.0.0.1:11434`。只写主机名时，使用 HTTP 和端口 11434。显式提供 HTTP 或 HTTPS URL 而省略端口时，使用对应协议的默认端口。URL 可以包含反向代理路径。 |
+| `--log` | `OLLAMA_LOG` | 按系统自动定位。日志重定向后可显式指定可读文件。 |
+| `serve --data-dir` | `COCKPIT_DATA_DIR` | 系统本地应用数据目录下的 `ollama-hud` 子目录，无法定位时使用工作目录。 |
+| `serve --push-ms` | — | 推送间隔为 `250` ms。 |
+| `serve --ui-file` | — | 覆盖网页 HTML。服务也可使用工作目录的 `index.html` 或内嵌界面。 |
+| `tui --key` | `COCKPIT_KEY` | 远程局域网服务的访问码。 |
+
+- **座舱已启动，但 Ollama 不可用**。检查 Ollama 服务及配置地址的 `/api/version`。座舱的 `/api/health` 会分别显示引擎与 Ollama 的状态。
+- **请求一次后才显示模型**。`/api/ps` 列出的是已驻留模型。刚安装的模型需要先加载。
+- **模型元数据可用，但层分配或缓存字段为空**。确认运行器可以被发现，再通过 `--log` 指定正确日志。若 Linux 仅把日志发给 systemd，可用 `journalctl -u ollama` 查看，并在需要解析时提供可读日志文件。
+- **手机连接失败**。确认已开启 `--lan`，并且手机能连到终端打印的 IPv4 地址和端口。访客 Wi-Fi 可能隔离设备。
+- **查找已保存的试飞**。Rust 服务把实时试飞记录写入数据目录的 `flights.jsonl`。回放会话使用独立的内存记录库。浏览器偏好按站点来源保存。
+- **GPU 或功率指标为空**。在推理主机上检查采集器和驱动状态。CPU、模型信息与推理指标仍有可能可用。
+
+## 开发检查
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo run --locked -- replay-info demo/demo.json
+```
+
+| 范围 | 源码 |
+| --- | --- |
+| 命令行、服务与终端 | [cli.rs](src/cli.rs) · [server.rs](src/server.rs) · [tui.rs](src/tui.rs) |
+| 采样与运行状态 | [telemetry](src/telemetry) · [log_parser.rs](src/log_parser.rs) · [state.rs](src/state.rs) |
+| 试飞记录与回放 | [storage.rs](src/storage.rs) · [recorder.rs](src/recorder.rs) · [demo.json](demo/demo.json) |
+| 基准计时、能耗和指标 | [bench.rs](src/bench.rs) · [energy.rs](src/energy.rs) · [metrics.rs](src/metrics.rs) |
+| 网页和发布检查 | [index.html](index.html) · [指南内容](guides.js) · [集成测试](tests/integration.rs) · [CI](.github/workflows/ci.yml) |
+
+[MIT 许可证](LICENSE) © 2026 Jiasheng Fu

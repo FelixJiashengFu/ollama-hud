@@ -5,8 +5,7 @@ use crate::models::EnergyPoint;
 #[derive(Debug, Clone, Default)]
 struct GpuEnergyAcc {
     joules: f64,
-    last_watts: f64,
-    last_t_ms: i64,
+    last_sample: Option<(i64, Option<f64>)>,
 }
 
 /// Integrates GPU board power via trapezoidal rule and tracks monotonic CPU RAPL energy.
@@ -20,60 +19,67 @@ pub struct EnergyTracker {
 
 impl EnergyTracker {
     pub fn add_gpu_power(&mut self, idx: usize, watts: Option<f64>, t_ms: i64) {
-        let Some(acc) = self.gpu.get_mut(&idx) else {
-            self.gpu.insert(
-                idx,
-                GpuEnergyAcc {
-                    joules: 0.0,
-                    last_watts: watts.unwrap_or(0.0).max(0.0),
-                    last_t_ms: t_ms,
-                },
-            );
-            return;
-        };
-
-        if let Some(w) = watts
-            && w.is_finite()
-            && w >= 0.0
-        {
-            let dt_sec = ((t_ms - acc.last_t_ms).max(0) as f64) / 1000.0;
-            // Guard against huge sleep/suspend gaps distorting energy totals.
-            let clamped_dt = dt_sec.min(10.0);
-            acc.joules += ((acc.last_watts + w) * 0.5) * clamped_dt;
-            acc.last_watts = w;
+        let acc = self.gpu.entry(idx).or_default();
+        let watts = watts.filter(|w| w.is_finite() && *w >= 0.0);
+        if let Some((last_t_ms, last_watts)) = acc.last_sample {
+            let elapsed_ms = t_ms.saturating_sub(last_t_ms);
+            if elapsed_ms < 0 {
+                return;
+            }
+            // Treat a suspend, device loss or unsupported power field as a gap.
+            if elapsed_ms <= 10_000
+                && let (Some(last_watts), Some(watts)) = (last_watts, watts)
+            {
+                acc.joules += (last_watts * 0.5 + watts * 0.5) * elapsed_ms as f64 / 1000.0;
+            }
         }
-        if t_ms >= acc.last_t_ms {
-            acc.last_t_ms = t_ms;
+        acc.last_sample = Some((t_ms, watts));
+    }
+
+    pub fn invalidate_gpu_power(&mut self, t_ms: i64) {
+        for acc in self.gpu.values_mut() {
+            if acc.last_sample.is_none_or(|(last, _)| t_ms >= last) {
+                acc.last_sample = Some((t_ms, None));
+            }
         }
     }
 
     pub fn update_cpu_energy(&mut self, energy_j: Option<f64>, watts: Option<f64>, t_ms: i64) {
-        if let Some(ej) = energy_j
-            && ej.is_finite()
-            && ej >= 0.0
-        {
-            self.cpu_j = Some(ej);
-            self.cpu_watts = watts.unwrap_or(0.0).max(0.0);
-            self.cpu_t_ms = t_ms;
+        if t_ms < self.cpu_t_ms {
+            return;
         }
+        let energy_j = energy_j.filter(|ej| ej.is_finite() && *ej >= 0.0);
+        if let Some(ej) = energy_j {
+            self.cpu_j = Some(self.cpu_j.map_or(ej, |base| base.max(ej)));
+        }
+        self.cpu_watts = energy_j
+            .and(watts)
+            .filter(|w| w.is_finite() && *w >= 0.0)
+            .unwrap_or(0.0);
+        self.cpu_t_ms = t_ms;
     }
 
     pub fn snapshot_at(&self, now_ms: i64) -> EnergyPoint {
         let mut gpu_j = 0.0;
         for acc in self.gpu.values() {
-            let dt = (((now_ms - acc.last_t_ms).max(0) as f64) / 1000.0).min(2.0);
-            gpu_j += acc.joules + acc.last_watts * dt;
+            gpu_j += acc.joules;
+            if let Some((last, Some(watts))) = acc.last_sample {
+                gpu_j += watts * extrapolation_seconds(now_ms, last);
+            }
         }
-        let cpu_j = self.cpu_j.map(|base| {
-            let dt = (((now_ms - self.cpu_t_ms).max(0) as f64) / 1000.0).min(2.0);
-            base + self.cpu_watts * dt
-        });
+        let cpu_j = self
+            .cpu_j
+            .map(|base| base + self.cpu_watts * extrapolation_seconds(now_ms, self.cpu_t_ms));
         EnergyPoint {
             t: now_ms,
             gpu_j,
             cpu_j,
         }
     }
+}
+
+fn extrapolation_seconds(now_ms: i64, last_ms: i64) -> f64 {
+    now_ms.saturating_sub(last_ms).clamp(0, 2000) as f64 / 1000.0
 }
 
 #[cfg(test)]
@@ -102,5 +108,17 @@ mod tests {
         tr.update_cpu_energy(Some(1000.0), Some(50.0), 5000);
         let pt = tr.snapshot_at(6000);
         assert!((pt.cpu_j.unwrap() - 1050.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn skips_unobserved_gpu_intervals_and_ignores_out_of_order_samples() {
+        let mut tr = EnergyTracker::default();
+        tr.add_gpu_power(0, Some(100.0), 1000);
+        tr.add_gpu_power(0, Some(100.0), 2000);
+        tr.add_gpu_power(0, Some(1000.0), 1500);
+        tr.invalidate_gpu_power(3000);
+        tr.add_gpu_power(0, Some(500.0), 4000);
+        tr.add_gpu_power(0, Some(500.0), 60_000);
+        assert_eq!(tr.snapshot_at(60_000).gpu_j, 100.0);
     }
 }

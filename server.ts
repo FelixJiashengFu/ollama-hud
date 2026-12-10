@@ -2,7 +2,7 @@
 // Polls the Ollama API, the llama-server runner's /slots, nvidia-smi and the PowerShell
 // sampler, tails Ollama's server.log for the load layout and exact per-request timings,
 // integrates CPU/GPU power into energy, and streams one merged snapshot to the HUD over SSE.
-// Run: deno run --allow-net --allow-read --allow-run --allow-env --allow-sys --allow-write server.ts [--open] [--lan]
+// Run on Windows via Start-Cockpit.cmd, which selects this fallback when Rust is unavailable.
 // --lan also listens on the local network; other devices need the access key in .cockpit-key
 // (the dashboard's 手机 button shows a QR code that carries it).
 
@@ -14,13 +14,25 @@ const LOG_PATH = Deno.env.get("OLLAMA_LOG") ?? `${Deno.env.get("LOCALAPPDATA") ?
 const PUSH_MS = 250;
 const SLOT_POLL_MS = 200;
 const HISTORY_LEN = 600;
+const MAX_GENERATE_BYTES = 32 * 1024 * 1024;
+const STARTED = performance.now();
+
+if (Deno.args.some((arg) => arg !== "--open" && arg !== "--lan")) {
+  console.error("Legacy Deno supports only --open and --lan. Use the Rust binary for other options or subcommands.");
+  Deno.exit(2);
+}
+if (!Number.isInteger(BASE_PORT) || BASE_PORT < 0 || BASE_PORT > 65535) {
+  console.error("COCKPIT_PORT must be an integer from 0 to 65535.");
+  Deno.exit(2);
+}
 
 function normalizeHost(h: string): string {
   let s = h.trim();
   if (!/^https?:\/\//.test(s)) s = "http://" + s;
   const u = new URL(s);
   if (u.hostname === "0.0.0.0" || u.hostname === "[::]") u.hostname = "127.0.0.1";
-  if (!u.port) u.port = "11434";
+  const authority = s.split("/")[2];
+  if (!u.port && !/:\d+$/.test(authority)) u.port = "11434";
   return u.origin;
 }
 
@@ -109,7 +121,7 @@ async function* readLines(stream: ReadableStream<Uint8Array>) {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const children: Deno.ChildProcess[] = [];
+const children = new Set<Deno.ChildProcess>();
 
 // ---------- energy (power integrated over time) ----------
 
@@ -173,16 +185,21 @@ async function pollOllama() {
       }
       const models: Json[] = [];
       for (const m of ps.models ?? []) {
-        let show = showCache.get(m.digest);
+        const cacheKey = m.digest || m.name;
+        let show = showCache.get(cacheKey);
         if (!show) {
-          show = slimShow(await fetchJson(`${OLLAMA}/api/show`, {
+          const details = await fetchJson(`${OLLAMA}/api/show`, {
             method: "POST",
+            headers: { "content-type": "application/json" },
             body: JSON.stringify({ model: m.name }),
-          }, 5000));
-          showCache.set(m.digest, show);
+          }, 2000).catch(() => null);
+          if (details) {
+            show = slimShow(details);
+            showCache.set(cacheKey, show);
+          }
           refreshTags();
         }
-        models.push({ ...m, show, disk: state.tags.get(m.name) ?? null });
+        models.push({ ...m, show: show ?? null, disk: state.tags.get(m.name) ?? null });
       }
       state.models = models;
     } catch (e) {
@@ -327,7 +344,7 @@ function parseLogLine(line: string) {
     if (!L.backends.includes(label)) L.backends.push(label);
     return;
   }
-  if ((m = RX.device.exec(line)) && !L.device) { L.device = `${m[1]} (算力 ${m[2]})`; return; }
+  if ((m = RX.device.exec(line)) && !L.device) { L.device = `${m[1]} (CUDA SM ${m[2]})`; return; }
   if ((m = RX.threads.exec(line))) { L.threads = +m[1]; L.threadsBatch = +m[2]; L.threadsMax = +m[3]; return; }
   if ((m = RX.offload.exec(line))) { L.layersGpu = +m[1]; L.layersTotal = +m[2]; return; }
   if ((m = RX.modelBuf.exec(line))) { add(L.model, m[1], m[2]); return; }
@@ -416,7 +433,7 @@ async function probeGpuFields(): Promise<string[] | null> {
 async function runNvidiaSmi() {
   const fields = await probeGpuFields();
   if (!fields) {
-    state.gpuErr = "nvidia-smi 不可用";
+    state.gpuErr = "nvidia-smi is unavailable";
     return;
   }
   while (true) {
@@ -426,7 +443,7 @@ async function runNvidiaSmi() {
         args: [`--query-gpu=${fields.join(",")}`, "--format=csv,noheader,nounits", "-lms", "500"],
         stdout: "piped", stderr: "null",
       }).spawn();
-      children.push(child);
+      children.add(child);
       state.gpuErr = null;
       // A long-running -lms stream can go stale and report [N/A] for every live field
       // (seen after Ollama unloads a model); restart it then, and recycle it every 15 min anyway.
@@ -449,7 +466,7 @@ async function runNvidiaSmi() {
         const t = Date.now();
         if (g.util == null && g.memUsed == null && g.power == null) {
           if (++stale >= 6) {
-            state.gpuErr = "nvidia-smi 返回 N/A，正在重启";
+            state.gpuErr = "nvidia-smi telemetry interrupted; retrying";
             break;
           }
           continue;
@@ -464,8 +481,9 @@ async function runNvidiaSmi() {
     }
     if (child) {
       try { child.kill(); } catch { /* already exited */ }
-      children.splice(children.indexOf(child), 1);
+      children.delete(child);
     }
+    state.gpus = [];
     await sleep(1000);
   }
 }
@@ -473,10 +491,15 @@ async function runNvidiaSmi() {
 // ---------- PowerShell sampler ----------
 
 async function runSampler() {
+  if (Deno.build.os !== "windows") {
+    state.winErr = "PowerShell system telemetry is available on Windows";
+    return;
+  }
   const script = new URL("./sampler.ps1", HERE);
   while (true) {
+    let child: Deno.ChildProcess | null = null;
     try {
-      const child = new Deno.Command("powershell.exe", {
+      child = new Deno.Command("powershell.exe", {
         args: [
           "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
           "-File", decodeURIComponent(script.pathname.replace(/^\/([A-Za-z]:)/, "$1")),
@@ -484,7 +507,7 @@ async function runSampler() {
         ],
         stdout: "piped", stderr: "null",
       }).spawn();
-      children.push(child);
+      children.add(child);
       for await (const line of readLines(child.stdout)) {
         try {
           const w = JSON.parse(line);
@@ -498,9 +521,16 @@ async function runSampler() {
           syncRunners(w.procs ?? []);
         } catch { /* partial line */ }
       }
-      state.winErr = "系统采样进程退出";
+      state.winErr = "System sampler exited; retrying";
     } catch (e) {
       state.winErr = String((e as Error).message ?? e);
+    } finally {
+      if (child) {
+        try { child.kill(); } catch { /* already exited */ }
+        children.delete(child);
+      }
+      state.win = null;
+      energy.cpuJ = null;
     }
     await sleep(3000);
   }
@@ -811,11 +841,12 @@ function cookieKey(req: Request): string | null {
 }
 
 const DENIED_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Ollama 座舱</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Ollama HUD</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#020705;color:#c9f7df;
 font:15px/1.6 "Microsoft YaHei UI",sans-serif;padding:16px}div{max-width:420px;border:1px solid rgba(93,255,168,.34);
 border-radius:8px;padding:20px}b{color:#5dffa8}</style></head><body><div><b>需要访问码</b><br>
-这块仪表盘只给你自己的设备看。请在电脑上打开仪表盘，点右上角的「手机」，用手机扫二维码进入（扫一次以后会记住）。</div></body></html>`;
+请在运行 HUD 的电脑上打开「手机访问」，再用手机扫二维码。<hr><p lang="en"><b>Access key required</b><br>
+Open Phone access on the computer running the HUD, then scan its QR code with your phone.</p></div></body></html>`;
 
 // ---------- HTTP ----------
 
@@ -826,6 +857,7 @@ setInterval(() => {
   if (!sseClients.size) return;
   const msg = enc.encode(`data: ${JSON.stringify(snapshot())}\n\n`);
   for (const c of sseClients) {
+    if ((c.desiredSize ?? 0) <= 0) continue;
     try { c.enqueue(msg); } catch { sseClients.delete(c); }
   }
 }, PUSH_MS);
@@ -837,14 +869,19 @@ async function handle(req: Request, info: Deno.ServeHandlerInfo): Promise<Respon
   const local = isLoopback((info.remoteAddr as Deno.NetAddr).hostname);
 
   if (!local) {
-    if (url.searchParams.get("key") === KEY) {
+    if (KEY && req.method === "GET" && (p === "/" || p === "/index.html") && url.searchParams.get("key") === KEY) {
       // Trade the key in the QR link for a long-lived cookie, then drop it from the address bar.
       return new Response(null, {
         status: 302,
-        headers: { location: "/", "set-cookie": `cockpit_key=${KEY}; Path=/; Max-Age=31536000; SameSite=Strict; HttpOnly` },
+        headers: {
+          location: "/",
+          "set-cookie": `cockpit_key=${KEY}; Path=/; Max-Age=31536000; SameSite=Strict; HttpOnly`,
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+        },
       });
     }
-    if (cookieKey(req) !== KEY) {
+    if (!KEY || cookieKey(req) !== KEY) {
       return new Response(DENIED_PAGE, { status: 403, headers: { "content-type": "text/html; charset=utf-8" } });
     }
   }
@@ -857,6 +894,11 @@ async function handle(req: Request, info: Deno.ServeHandlerInfo): Promise<Respon
   if (p === "/" || p === "/index.html") {
     const html = await Deno.readFile(new URL("./index.html", HERE));
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
+
+  if (p === "/guides.js") {
+    const script = await Deno.readFile(new URL("./guides.js", HERE));
+    return new Response(script, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } });
   }
 
   if (p === "/api/stream") {
@@ -878,37 +920,56 @@ async function handle(req: Request, info: Deno.ServeHandlerInfo): Promise<Respon
     return Response.json(state.history);
   }
 
+  if (p === "/api/health") {
+    return Response.json({
+      ok: true, engine: "deno", version: Deno.version.deno, os: Deno.build.os, arch: Deno.build.arch,
+      uptimeSec: Math.floor((performance.now() - STARTED) / 1000), ollamaOk: state.link.ok, replay: false,
+    });
+  }
+
   // Pass-through to Ollama for the test-flight panel (keeps the page same-origin).
   // When the browser aborts, the response stream is cancelled and so is the upstream request,
   // which makes Ollama stop generating.
   if (p.startsWith("/ollama/")) {
-    const target = OLLAMA + p.slice("/ollama".length) + url.search;
-    const upstream = new AbortController();
+    const apiPath = p.slice("/ollama".length);
+    const readOnly = apiPath === "/api/tags" || apiPath === "/api/ps";
+    const generate = apiPath === "/api/generate";
+    if (!readOnly && !generate) return new Response("not found", { status: 404 });
+    if (req.method !== (readOnly ? "GET" : "POST")) {
+      return new Response("method not allowed", { status: 405, headers: { allow: readOnly ? "GET" : "POST" } });
+    }
+    const origin = req.headers.get("origin");
+    const fetchSite = req.headers.get("sec-fetch-site");
+    if (generate && ((origin !== null && origin !== url.origin) || fetchSite === "cross-site" || fetchSite === "same-site")) {
+      return Response.json({ error: "Generation requests require the dashboard origin" }, { status: 403 });
+    }
+    const target = OLLAMA + apiPath;
+    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(generate ? 600_000 : 5_000)]);
+    if (generate && Number(req.headers.get("content-length")) > MAX_GENERATE_BYTES) {
+      return Response.json({ error: "Request body is too large" }, { status: 413 });
+    }
+    let bytes = 0;
+    const body = generate ? req.body?.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        if (bytes > MAX_GENERATE_BYTES) throw new RangeError("Request body is too large");
+        controller.enqueue(chunk);
+      },
+    })) : undefined;
     try {
       const r = await fetch(target, {
         method: req.method,
         headers: { "content-type": "application/json" },
-        body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
-        signal: upstream.signal,
+        body,
+        redirect: "error",
+        signal,
       });
-      const reader = r.body?.getReader();
-      const body = reader && new ReadableStream<Uint8Array>({
-        async pull(c) {
-          try {
-            const { value, done } = await reader.read();
-            if (done) c.close();
-            else c.enqueue(value);
-          } catch (e) {
-            c.error(e);
-          }
-        },
-        cancel() { upstream.abort(); },
-      });
-      return new Response(body ?? null, {
+      return new Response(r.body, {
         status: r.status,
         headers: { "content-type": r.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
       });
     } catch (e) {
+      if (bytes > MAX_GENERATE_BYTES) return Response.json({ error: "Request body is too large" }, { status: 413 });
       return Response.json({ error: String((e as Error).message ?? e) }, { status: 502 });
     }
   }
@@ -928,10 +989,11 @@ for (const sig of ["SIGINT", "SIGBREAK"] as const) {
 
 let listenPort = BASE_PORT;
 function serve(): { port: number } {
-  for (let port = BASE_PORT; port < BASE_PORT + 20; port++) {
+  const lastPort = BASE_PORT === 0 ? 0 : Math.min(BASE_PORT + 19, 65535);
+  for (let port = BASE_PORT; port <= lastPort; port++) {
     try {
-      Deno.serve({ hostname: LAN ? "0.0.0.0" : "127.0.0.1", port, onListen: () => {} }, handle);
-      return { port };
+      const server = Deno.serve({ hostname: LAN ? "0.0.0.0" : "127.0.0.1", port, onListen: () => {} }, handle);
+      return { port: server.addr.port };
     } catch (e) {
       if (!(e instanceof Deno.errors.AddrInUse)) throw e;
     }
@@ -950,7 +1012,11 @@ if (LAN) {
     : "已开启局域网访问，但没找到 Wi-Fi/有线网卡地址");
 }
 if (Deno.args.includes("--open")) {
-  new Deno.Command("cmd", { args: ["/c", "start", "", pageUrl], stdout: "null", stderr: "null" }).spawn();
+  try {
+    new Deno.Command("cmd.exe", { args: ["/c", "start", "", pageUrl], stdout: "null", stderr: "null" }).spawn();
+  } catch {
+    console.log(`Open the dashboard manually: ${pageUrl}`);
+  }
 }
 
 tailLog();

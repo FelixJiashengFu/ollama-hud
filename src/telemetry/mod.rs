@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use crate::recorder::LoadedRecording;
 use crate::state::AppState;
@@ -19,7 +19,7 @@ pub fn spawn_live_collectors(state: Arc<AppState>, push_ms: u64) {
         tokio::spawn(async move { ollama::poll_ollama(st).await });
     }
     // 2. server.log incremental tailer
-    {
+    if state.ollama_local {
         let st = Arc::clone(&state);
         tokio::spawn(async move { tail_log_loop(st).await });
     }
@@ -64,52 +64,58 @@ pub fn spawn_replay_driver(
     {
         let st = Arc::clone(&state);
         tokio::spawn(async move {
-            let rec0 = recording.frames[0].t;
+            let Some(first) = recording.frames.first() else {
+                return;
+            };
+            let rec0 = first.t;
             let dur = recording.duration_ms();
             let start_wall = Utc::now().timestamp_millis();
-            let mut last_lap: i64 = -1;
-            let mut last_idx: Option<usize> = None;
+            let clock = Instant::now();
+            let mut last_position = None;
+
+            {
+                let mut inner = st.inner.write().expect("state lock");
+                let base_shift = start_wall.saturating_sub(rec0);
+                for mut flight in recording.flights.iter().cloned() {
+                    flight.start = flight.start.saturating_add(base_shift);
+                    flight.end = flight.end.map(|end| end.saturating_add(base_shift));
+                    if let Err(e) = inner.flight_store.record(flight) {
+                        tracing::warn!(error = %e, "could not load recorded flight");
+                    }
+                }
+            }
 
             loop {
-                let now = Utc::now().timestamp_millis();
-                let elapsed = ((now - start_wall) as f64 * speed) as i64;
+                let elapsed = (clock.elapsed().as_secs_f64() * 1000.0 * speed) as i64;
                 let lap = elapsed / dur;
                 let within = elapsed % dur;
-                let off = start_wall + ((lap * dur) as f64 / speed) as i64 - rec0;
-
-                if lap != last_lap {
-                    last_lap = lap;
-                    last_idx = None;
+                let off = start_wall
+                    .saturating_add(((lap * dur) as f64 / speed) as i64)
+                    .saturating_sub(rec0);
+                let index = recording
+                    .frames
+                    .partition_point(|frame| frame.t.saturating_sub(rec0) <= within)
+                    .saturating_sub(1);
+                if last_position != Some((lap, index)) {
+                    let new_lap = last_position.is_none_or(|(previous_lap, _)| previous_lap != lap);
+                    last_position = Some((lap, index));
+                    let shifted = recording.shifted_frame(index, off);
                     let mut inner = st.inner.write().expect("state lock");
-                    if lap == 0 {
-                        inner.history.clear();
-                        for p in &recording.history {
-                            if p.t < rec0 {
+                    if new_lap {
+                        inner.history = recording
+                            .history
+                            .iter()
+                            .rev()
+                            .filter(|p| p.t < rec0)
+                            .take(crate::state::HISTORY_LEN)
+                            .map(|p| {
                                 let mut shifted = p.clone();
-                                shifted.t += off;
-                                inner.history.push_back(shifted);
-                            }
-                        }
+                                shifted.t = shifted.t.saturating_add(off);
+                                shifted
+                            })
+                            .collect();
+                        inner.history.make_contiguous().reverse();
                     }
-                    for f in &recording.flights {
-                        let mut sf = f.clone();
-                        sf.start += off;
-                        if let Some(e) = &mut sf.end {
-                            *e += off;
-                        }
-                        inner.flight_store.record(sf);
-                    }
-                }
-
-                let mut i = last_idx.unwrap_or(0);
-                while i + 1 < recording.frames.len() && (recording.frames[i + 1].t - rec0) <= within
-                {
-                    i += 1;
-                }
-                if last_idx != Some(i) {
-                    last_idx = Some(i);
-                    let shifted = recording.shifted_frame(i, off);
-                    let mut inner = st.inner.write().expect("state lock");
                     if let Some(h) = &shifted.hist
                         && inner.history.back().is_none_or(|b| h.t > b.t)
                     {
@@ -155,6 +161,13 @@ async fn tail_log_loop(state: Arc<AppState>) {
         let st = Arc::clone(&state);
         let _ = tokio::task::spawn_blocking(move || {
             let mut inner = st.inner.write().expect("state lock");
+            let observed: Vec<_> = inner
+                .runners
+                .values()
+                .filter(|r| r.pid != 0)
+                .map(|r| r.port)
+                .collect();
+            inner.log_parser.set_observed_ports(observed.into_iter());
             inner.log_parser.poll_file(&path);
         })
         .await;
