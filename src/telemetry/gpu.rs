@@ -1,11 +1,11 @@
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::Utc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::models::GpuInfo;
 use crate::state::AppState;
@@ -32,30 +32,44 @@ const GPU_FIELDS: &[&str] = &[
 ];
 
 pub async fn run_gpu_collector(state: Arc<AppState>) {
-    // 1. Try NVIDIA (Windows / Linux)
-    if let Some(fields) = probe_nvidia_fields().await {
-        run_nvidia_smi_loop(state, fields).await;
-        return;
-    }
-
-    // 2. macOS Apple Silicon (IOAccelerator via ioreg, no sudo required)
-    #[cfg(target_os = "macos")]
-    {
-        if run_apple_silicon_loop(state.clone()).await {
+    loop {
+        // 1. Try NVIDIA (Windows / Linux)
+        if let Some(fields) = probe_nvidia_fields().await {
+            run_nvidia_smi_loop(state, fields).await;
             return;
         }
-    }
 
-    // 3. Linux AMD DRM sysfs fallback (zero subprocess overhead)
-    #[cfg(target_os = "linux")]
-    {
-        if run_linux_amd_sysfs_loop(state.clone()).await {
-            return;
+        // 2. macOS Apple Silicon (IOAccelerator via ioreg, no sudo required)
+        #[cfg(target_os = "macos")]
+        {
+            if run_apple_silicon_loop(state.clone()).await {
+                return;
+            }
         }
-    }
 
+        // 3. Linux AMD DRM sysfs fallback (zero subprocess overhead)
+        #[cfg(target_os = "linux")]
+        {
+            if run_linux_amd_sysfs_loop(state.clone()).await {
+                return;
+            }
+        }
+
+        clear_gpus(
+            &state,
+            "No supported GPU telemetry source found (nvidia-smi, Apple IOAccelerator or AMD DRM)",
+        );
+        sleep(Duration::from_secs(10)).await;
+    }
+}
+
+fn clear_gpus(state: &AppState, err: &str) {
     let mut inner = state.inner.write().expect("state lock");
-    inner.gpu_err = Some("未检测到受支持的 GPU 遥测（nvidia-smi / Metal / ROCm）".to_string());
+    let now = Utc::now().timestamp_millis();
+    for (index, _) in std::mem::take(&mut inner.gpus) {
+        inner.energy.add_gpu_power(index, None, now);
+    }
+    inner.gpu_err = Some(err.to_string());
 }
 
 async fn probe_nvidia_fields() -> Option<Vec<String>> {
@@ -77,16 +91,27 @@ async fn probe_nvidia_fields() -> Option<Vec<String>> {
 
     for fields in [v1, v2, v3] {
         let query = format!("--query-gpu={}", fields.join(","));
-        let out = Command::new("nvidia-smi")
-            .args([&query, "--format=csv,noheader,nounits"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
-            .await;
+        let out = timeout(
+            Duration::from_secs(4),
+            Command::new("nvidia-smi")
+                .args([&query, "--format=csv,noheader,nounits"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await;
         match out {
-            Ok(o) if o.status.success() => return Some(fields),
-            Ok(_) => continue,
-            Err(_) => return None, // nvidia-smi not installed
+            Ok(Ok(o))
+                if o.status.success()
+                    && String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .any(|line| parse_nvidia_csv_line(line, fields.len(), 0).is_some()) =>
+            {
+                return Some(fields);
+            }
+            Ok(Ok(_)) => continue,
+            _ => return None,
         }
     }
     None
@@ -116,13 +141,20 @@ fn parse_opt_text(raw: &str) -> Option<String> {
 }
 
 pub fn parse_nvidia_csv_line(line: &str, field_count: usize, now_ms: i64) -> Option<GpuInfo> {
-    let parts: Vec<&str> = line.split(',').map(str::trim).collect();
-    if parts.len() < field_count || parts.len() < 17 {
+    if !(17..=18).contains(&field_count) {
         return None;
     }
+    let (index, rest) = line.split_once(',')?;
+    // Split from the right so a comma in the device's name leaves the telemetry columns aligned.
+    let mut parts: Vec<_> = rest.rsplitn(field_count - 1, ',').map(str::trim).collect();
+    if parts.len() != field_count - 1 {
+        return None;
+    }
+    parts.push(index.trim());
+    parts.reverse();
     Some(GpuInfo {
-        index: parts[0].parse::<usize>().unwrap_or(0),
-        name: parse_opt_text(parts[1]),
+        index: parts[0].parse().ok()?,
+        name: parse_opt_text(parts[1].trim_matches('"')),
         util: parse_opt_f64(parts[2]),
         mem_util: parse_opt_f64(parts[3]),
         mem_used: parse_opt_f64(parts[4]),
@@ -158,51 +190,50 @@ async fn run_nvidia_smi_loop(state: Arc<AppState>, fields: Vec<String>) {
         {
             Ok(c) => c,
             Err(e) => {
-                state.inner.write().expect("state lock").gpu_err = Some(e.to_string());
+                clear_gpus(&state, &e.to_string());
                 sleep(Duration::from_secs(2)).await;
                 continue;
             }
         };
 
-        state.inner.write().expect("state lock").gpu_err = None;
-        let started = Instant::now();
-        let mut stale = 0u32;
-
         if let Some(stdout) = child.stdout.take() {
             let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut latest_sample = Instant::now();
+            while let Ok(Ok(Some(line))) = timeout(Duration::from_secs(4), lines.next_line()).await
+            {
                 let now = Utc::now().timestamp_millis();
                 let Some(gpu) = parse_nvidia_csv_line(&line, field_count, now) else {
-                    continue;
-                };
-                if gpu.util.is_none() && gpu.mem_used.is_none() && gpu.power.is_none() {
-                    stale += 1;
-                    if stale >= 6 {
-                        state.inner.write().expect("state lock").gpu_err =
-                            Some("nvidia-smi 返回 N/A，正在重启".to_string());
+                    if latest_sample.elapsed() > Duration::from_secs(4) {
                         break;
                     }
                     continue;
-                }
-                stale = 0;
-                {
-                    let mut inner = state.inner.write().expect("state lock");
-                    inner.energy.add_gpu_power(gpu.index, gpu.power, now);
-                    inner.gpus.insert(gpu.index, gpu);
-                }
-                if started.elapsed() > Duration::from_secs(15 * 60) {
-                    break;
+                };
+                latest_sample = Instant::now();
+                let mut inner = state.inner.write().expect("state lock");
+                inner.gpu_err = None;
+                inner.energy.add_gpu_power(gpu.index, gpu.power, now);
+                inner.gpus.insert(gpu.index, gpu);
+                let stale: Vec<_> = inner
+                    .gpus
+                    .iter()
+                    .filter(|(_, g)| now.saturating_sub(g.t) > 4_000)
+                    .map(|(&index, _)| index)
+                    .collect();
+                for index in stale {
+                    inner.gpus.remove(&index);
+                    inner.energy.add_gpu_power(index, None, now);
                 }
             }
         }
 
         let _ = child.kill().await;
+        clear_gpus(&state, "nvidia-smi telemetry interrupted; retrying");
         sleep(Duration::from_secs(1)).await;
     }
 }
 
 /// Parses Apple Silicon `ioreg -r -d 1 -c IOAccelerator` output without requiring sudo.
-pub fn parse_apple_ioreg(raw: &str, total_mem_bytes: u64, now_ms: i64) -> Option<GpuInfo> {
+pub fn parse_apple_ioreg(raw: &str, _total_mem_bytes: u64, now_ms: i64) -> Option<GpuInfo> {
     if !raw.contains("PerformanceStatistics") {
         return None;
     }
@@ -214,9 +245,12 @@ pub fn parse_apple_ioreg(raw: &str, total_mem_bytes: u64, now_ms: i64) -> Option
         Some(rest[..end].to_string())
     };
     let extract_num = |key: &str| -> Option<f64> {
-        let needle = format!("\"{key}\"=");
+        let needle = format!("\"{key}\"");
         let pos = raw.find(&needle)?;
-        let rest = &raw[pos + needle.len()..];
+        let rest = raw[pos + needle.len()..]
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start();
         let num_str: String = rest
             .chars()
             .take_while(|c| c.is_ascii_digit() || *c == '.')
@@ -241,25 +275,20 @@ pub fn parse_apple_ioreg(raw: &str, total_mem_bytes: u64, now_ms: i64) -> Option
     let dev_util = extract_num("Device Utilization %");
     let renderer_util = extract_num("Renderer Utilization %");
     let in_use_bytes = extract_num("In use system memory");
-    let alloc_bytes = extract_num("Alloc system memory");
 
-    let mem_used_mib = alloc_bytes
-        .or(in_use_bytes)
-        .map(|b| (b / (1024.0 * 1024.0)).round());
-    // Apple Silicon Metal recommended max working set is ~75% of unified memory.
-    let mem_total_mib = if total_mem_bytes > 0 {
-        Some(((total_mem_bytes as f64 * 0.75) / (1024.0 * 1024.0)).round())
-    } else {
-        None
-    };
+    let mem_used_mib = in_use_bytes.map(|b| (b / (1024.0 * 1024.0)).round());
+    let util = dev_util.or(renderer_util);
+    if util.is_none() && mem_used_mib.is_none() {
+        return None;
+    }
 
     Some(GpuInfo {
         index: 0,
         name: Some(display_name),
-        util: dev_util.or(renderer_util),
-        mem_util: renderer_util,
+        util,
+        mem_util: None,
         mem_used: mem_used_mib,
-        mem_total: mem_total_mib,
+        mem_total: None,
         temp: None,
         power: None,
         power_limit: None,
@@ -279,64 +308,56 @@ pub fn parse_apple_ioreg(raw: &str, total_mem_bytes: u64, now_ms: i64) -> Option
 
 #[cfg(target_os = "macos")]
 async fn run_apple_silicon_loop(state: Arc<AppState>) -> bool {
-    let total_mem = Command::new("sysctl")
-        .args(["-n", "hw.memsize"])
-        .output()
-        .await
-        .ok()
-        .and_then(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .parse::<u64>()
-                .ok()
-        })
-        .unwrap_or(0);
-
-    let first = Command::new("ioreg")
-        .args(["-r", "-d", "1", "-c", "IOAccelerator"])
-        .output()
-        .await
-        .ok();
-    let Some(first_out) = first else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&first_out.stdout);
-    if parse_apple_ioreg(&text, total_mem, Utc::now().timestamp_millis()).is_none() {
-        return false;
-    }
-
+    let mut monitored = false;
     loop {
-        if let Ok(out) = Command::new("ioreg")
-            .args(["-r", "-d", "1", "-c", "IOAccelerator"])
-            .output()
-            .await
+        if let Ok(Ok(out)) = timeout(
+            Duration::from_secs(4),
+            Command::new("ioreg")
+                .args(["-r", "-d", "1", "-c", "IOAccelerator"])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+            && out.status.success()
+            && let Some(gpu) = parse_apple_ioreg(
+                &String::from_utf8_lossy(&out.stdout),
+                0,
+                Utc::now().timestamp_millis(),
+            )
         {
-            let now = Utc::now().timestamp_millis();
-            let raw = String::from_utf8_lossy(&out.stdout);
-            if let Some(gpu) = parse_apple_ioreg(&raw, total_mem, now) {
-                let mut inner = state.inner.write().expect("state lock");
-                inner.gpu_err = None;
-                inner.gpus.insert(0, gpu);
-            }
+            monitored = true;
+            let mut inner = state.inner.write().expect("state lock");
+            inner.gpu_err = None;
+            inner.gpus.insert(0, gpu);
+        } else if monitored {
+            clear_gpus(
+                &state,
+                "Apple IOAccelerator telemetry interrupted; retrying",
+            );
+        } else {
+            return false;
         }
         sleep(Duration::from_millis(600)).await;
     }
 }
 
 #[cfg(target_os = "linux")]
-async fn run_linux_amd_sysfs_loop(state: Arc<AppState>) -> bool {
+fn sample_amd_drm(path: &std::path::Path, now: i64) -> Vec<GpuInfo> {
     use std::path::PathBuf;
 
     let find_cards = || -> Vec<(usize, PathBuf)> {
         let mut cards = Vec::new();
-        if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+        if let Ok(entries) = std::fs::read_dir(path) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if let Some(idx_str) = name.strip_prefix("card")
                     && let Ok(idx) = idx_str.parse::<usize>()
                 {
                     let dev = entry.path().join("device");
-                    if dev.join("gpu_busy_percent").exists() {
+                    if std::fs::read_to_string(dev.join("vendor"))
+                        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("0x1002"))
+                        && dev.join("gpu_busy_percent").exists()
+                    {
                         cards.push((idx, dev));
                     }
                 }
@@ -346,16 +367,11 @@ async fn run_linux_amd_sysfs_loop(state: Arc<AppState>) -> bool {
         cards
     };
 
-    let cards = find_cards();
-    if cards.is_empty() {
-        return false;
-    }
-
-    loop {
-        let now = Utc::now().timestamp_millis();
-        for (slot, (_card_idx, dev)) in cards.iter().enumerate() {
+    find_cards()
+        .into_iter()
+        .map(|(slot, dev)| {
             let read_num = |p: PathBuf| -> Option<f64> {
-                std::fs::read_to_string(p).ok()?.trim().parse::<f64>().ok()
+                parse_opt_f64(std::fs::read_to_string(p).ok()?.trim())
             };
             let util = read_num(dev.join("gpu_busy_percent"));
             let mem_used = read_num(dev.join("mem_info_vram_used")).map(|b| b / (1024.0 * 1024.0));
@@ -372,7 +388,9 @@ async fn run_linux_amd_sysfs_loop(state: Arc<AppState>) -> bool {
                         temp = read_num(hp.join("temp1_input")).map(|v| v / 1000.0);
                     }
                     if power.is_none() {
-                        power = read_num(hp.join("power1_average")).map(|v| v / 1_000_000.0);
+                        power = read_num(hp.join("power1_average"))
+                            .or_else(|| read_num(hp.join("power1_input")))
+                            .map(|v| v / 1_000_000.0);
                     }
                     if power_limit.is_none() {
                         power_limit = read_num(hp.join("power1_cap")).map(|v| v / 1_000_000.0);
@@ -380,9 +398,9 @@ async fn run_linux_amd_sysfs_loop(state: Arc<AppState>) -> bool {
                 }
             }
 
-            let gpu = GpuInfo {
+            GpuInfo {
                 index: slot,
-                name: Some("AMD Radeon GPU (ROCm/DRM)".to_string()),
+                name: Some(format!("AMD Radeon (DRM card{slot})")),
                 util,
                 mem_util: None,
                 mem_used,
@@ -401,11 +419,40 @@ async fn run_linux_amd_sysfs_loop(state: Arc<AppState>) -> bool {
                 reasons: None,
                 t: now,
                 vendor: Some("amd".to_string()),
-            };
+            }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+async fn run_linux_amd_sysfs_loop(state: Arc<AppState>) -> bool {
+    loop {
+        let Ok(gpus) = tokio::task::spawn_blocking(|| {
+            sample_amd_drm(
+                std::path::Path::new("/sys/class/drm"),
+                Utc::now().timestamp_millis(),
+            )
+        })
+        .await
+        else {
+            return false;
+        };
+        if gpus.is_empty() {
+            return false;
+        }
+        {
             let mut inner = state.inner.write().expect("state lock");
             inner.gpu_err = None;
-            inner.energy.add_gpu_power(slot, gpu.power, now);
-            inner.gpus.insert(slot, gpu);
+            let mut previous = std::mem::take(&mut inner.gpus);
+            for gpu in gpus {
+                previous.remove(&gpu.index);
+                inner.energy.add_gpu_power(gpu.index, gpu.power, gpu.t);
+                inner.gpus.insert(gpu.index, gpu);
+            }
+            let now = Utc::now().timestamp_millis();
+            for (index, _) in previous {
+                inner.energy.add_gpu_power(index, None, now);
+            }
         }
         sleep(Duration::from_millis(500)).await;
     }
@@ -425,6 +472,16 @@ mod tests {
         assert_eq!(g.power, Some(98.06));
         assert_eq!(g.pcie_gen, Some(3));
         assert_eq!(g.reasons.as_deref(), Some("0x0000000000000001"));
+        let invalid = line.replacen("0, ", "not an index, ", 1);
+        assert!(parse_nvidia_csv_line(&invalid, 18, 0).is_none());
+        let comma = line.replace("RTX 2080", "RTX 2080, Test GPU");
+        assert_eq!(
+            parse_nvidia_csv_line(&comma, 18, 0)
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("NVIDIA GeForce RTX 2080, Test GPU")
+        );
     }
 
     #[test]
@@ -437,8 +494,8 @@ mod tests {
         let g = parse_apple_ioreg(sample, 16 * 1024 * 1024 * 1024, 999).unwrap();
         assert_eq!(g.name.as_deref(), Some("Apple M2 (8-core Metal)"));
         assert_eq!(g.util, Some(41.0));
-        assert_eq!(g.mem_util, Some(40.0));
-        assert_eq!(g.mem_used, Some(3991.0));
-        assert_eq!(g.mem_total, Some(12288.0));
+        assert_eq!(g.mem_util, None);
+        assert_eq!(g.mem_used, Some(890.0));
+        assert_eq!(g.mem_total, None);
     }
 }

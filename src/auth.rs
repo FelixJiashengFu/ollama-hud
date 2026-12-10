@@ -122,12 +122,13 @@ pub fn render_qr_svg(content: &str) -> Option<String> {
     Some(svg_str)
 }
 
-pub const DENIED_PAGE: &str = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Ollama 座舱</title>
+pub const DENIED_PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Ollama HUD</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#020705;color:#c9f7df;
 font:15px/1.6 "Microsoft YaHei UI",sans-serif;padding:16px}div{max-width:420px;border:1px solid rgba(93,255,168,.34);
-border-radius:8px;padding:20px}b{color:#5dffa8}</style></head><body><div><b>需要访问码</b><br>
-这块仪表盘只给你自己的设备看。请在电脑上打开仪表盘，点右上角的「手机」，用手机扫二维码进入（扫一次以后会记住）。</div></body></html>"#;
+border-radius:8px;padding:20px}b{color:#5dffa8}</style></head><body><div>
+<p><b>Access key required</b><br>Open the HUD on the host computer, select Mobile, and scan the pairing QR code with this device. Your browser will remember the pairing.</p>
+<p lang="zh-CN"><b>需要访问密钥</b><br>在运行 HUD 的电脑上打开面板，选择「手机」，然后用此设备扫描配对二维码。浏览器会记住配对状态。</p></div></body></html>"#;
 
 #[cfg(test)]
 mod tests {

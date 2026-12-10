@@ -1,48 +1,46 @@
 @echo off
-rem Ollama Cockpit launcher: prefers the native Rust binary (instant startup, native Win32/PDH
-rem telemetry, offline QR, flight recorder & Prometheus /metrics), builds with cargo if available,
-rem and gracefully falls back to the legacy Deno server.
+setlocal
+rem Open a local dashboard by default. Forward explicit arguments unchanged.
 title Ollama Cockpit
-cd /d "%~dp0"
+set "HUD_DEFAULT_ARGS="
+if "%~1"=="" set "HUD_DEFAULT_ARGS=--open"
 
-if exist "%~dp0ollama-hud.exe" (
-  "%~dp0ollama-hud.exe" --open --lan %*
-  if errorlevel 1 pause
-  exit /b %errorlevel%
-)
+set "HUD_BIN=%~dp0ollama-hud.exe"
+if exist "%HUD_BIN%" goto run_binary
+set "HUD_BIN=%~dp0target\release\ollama-hud.exe"
+if exist "%HUD_BIN%" goto run_binary
+set "HUD_BIN=ollama-hud.exe"
+where "%HUD_BIN%" >nul 2>nul
+if not errorlevel 1 goto run_binary
 
-if exist "%~dp0target\release\ollama-hud.exe" (
-  "%~dp0target\release\ollama-hud.exe" --open --lan %*
-  if errorlevel 1 pause
-  exit /b %errorlevel%
-)
+if not exist "%~dp0Cargo.toml" goto try_deno
+where cargo >nul 2>nul
+if errorlevel 1 goto try_deno
+echo [Ollama HUD] Building native Rust engine ^(first run only^)...
+cargo run --release --locked --manifest-path "%~dp0Cargo.toml" -- %HUD_DEFAULT_ARGS% %*
+goto finish
 
-where ollama-hud >nul 2>nul && (
-  ollama-hud --open --lan %*
-  if errorlevel 1 pause
-  exit /b %errorlevel%
-)
+:run_binary
+"%HUD_BIN%" %HUD_DEFAULT_ARGS% %*
+goto finish
 
-where cargo >nul 2>nul && (
-  echo [Ollama HUD] Building native Rust engine ^(first run only^)...
-  cargo build --release
-  if not errorlevel 1 (
-    "%~dp0target\release\ollama-hud.exe" --open --lan %*
-    if errorlevel 1 pause
-    exit /b %errorlevel%
-  )
-)
+:try_deno
+if not exist "%~dp0server.ts" goto unavailable
+where deno >nul 2>nul
+if errorlevel 1 goto unavailable
+echo [Ollama HUD] Using legacy Deno engine. Available flags: --open, --lan.
+deno run --allow-net --allow-read --allow-run=cmd.exe,powershell.exe,nvidia-smi --allow-env --allow-sys=networkInterfaces --allow-write="%~dp0.cockpit-key" "%~dp0server.ts" %HUD_DEFAULT_ARGS% %*
+goto finish
 
-where deno >nul 2>nul && (
-  echo [Ollama HUD] Rust binary not found; falling back to legacy Deno server...
-  deno run --allow-net --allow-read --allow-run --allow-env --allow-sys=networkInterfaces --allow-write=.cockpit-key server.ts --open --lan
-  if errorlevel 1 pause
-  exit /b %errorlevel%
-)
-
-echo Neither ollama-hud.exe, Rust ^(cargo^), nor Deno was found.
+:unavailable
+echo Ollama HUD needs a release binary, or a source checkout with Rust or Deno.
 echo   Option 1 ^(Recommended^): Download ollama-hud.exe from GitHub Releases
 echo   Option 2: Install Rust ^(https://rustup.rs^) and run this script again
-echo   Option 3: Install Deno ^(winget install DenoLand.Deno^)
-pause
+echo   Option 3: Install Deno ^(winget install DenoLand.Deno^) for the legacy dashboard
+if defined HUD_DEFAULT_ARGS pause
 exit /b 1
+
+:finish
+set "HUD_EXIT=%ERRORLEVEL%"
+if not "%HUD_EXIT%"=="0" if defined HUD_DEFAULT_ARGS pause
+exit /b %HUD_EXIT%

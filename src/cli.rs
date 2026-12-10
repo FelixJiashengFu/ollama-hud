@@ -1,5 +1,7 @@
+use std::net::Ipv6Addr;
 use std::path::PathBuf;
 
+use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Parser)]
@@ -33,7 +35,7 @@ pub enum Command {
 
 #[derive(Debug, Clone, Args)]
 pub struct ServeArgs {
-    /// Base HTTP port (scans up to +20 if occupied)
+    /// Base HTTP port (tries up to 20 consecutive ports; 0 selects a free port)
     #[arg(long, env = "COCKPIT_PORT", default_value_t = 8765)]
     pub port: u16,
 
@@ -81,7 +83,7 @@ pub struct ServeArgs {
 #[derive(Debug, Clone, Args)]
 pub struct TuiArgs {
     /// Attach to an existing ollama-hud server URL (e.g. http://192.168.1.5:8765)
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["replay", "record"])]
     pub url: Option<String>,
 
     /// LAN access key when attaching to a remote --lan server
@@ -107,6 +109,31 @@ pub struct TuiArgs {
     /// Target TUI refresh rate in FPS
     #[arg(long, default_value_t = 10)]
     pub fps: u64,
+
+    /// Interface language (change at runtime with L)
+    #[arg(long, value_enum, default_value_t = TuiLanguage::En)]
+    pub lang: TuiLanguage,
+
+    /// Initial panel layout (cycle at runtime with Tab)
+    #[arg(long, value_enum, default_value_t = TuiView::Cockpit)]
+    pub view: TuiView,
+
+    /// Record standalone telemetry to this JSON file (R saves or starts another recording)
+    #[arg(long, conflicts_with = "replay")]
+    pub record: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TuiLanguage {
+    En,
+    Zh,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TuiView {
+    Cockpit,
+    Focus,
+    FlightLog,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -163,24 +190,59 @@ pub struct BenchArgs {
     pub csv: Option<PathBuf>,
 }
 
-pub fn normalize_ollama_host(raw: &str) -> String {
-    let mut s = raw.trim().to_string();
-    if !s.starts_with("http://") && !s.starts_with("https://") {
-        s = format!("http://{s}");
-    }
-    if let Ok(mut parsed) = reqwest::Url::parse(&s) {
-        if let Some(host) = parsed.host_str()
-            && (host == "0.0.0.0" || host == "[::]" || host == "::")
-        {
-            let _ = parsed.set_host(Some("127.0.0.1"));
-        }
-        if parsed.port().is_none() {
-            let _ = parsed.set_port(Some(11434));
-        }
-        parsed.origin().ascii_serialization()
+pub fn parse_ollama_host(raw: &str) -> Result<String> {
+    let raw = raw.trim();
+    let (scheme, endpoint, has_scheme) = raw
+        .split_once("://")
+        .map_or(("http", raw, false), |(scheme, endpoint)| {
+            (scheme, endpoint, true)
+        });
+    ensure!(
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"),
+        "Ollama URL must use HTTP or HTTPS"
+    );
+    ensure!(!endpoint.is_empty(), "Ollama URL needs a host");
+
+    let authority_end = endpoint.find(['/', '?', '#']).unwrap_or(endpoint.len());
+    let (authority, suffix) = endpoint.split_at(authority_end);
+    ensure!(!authority.is_empty(), "Ollama URL needs a host");
+    let authority = if authority.parse::<Ipv6Addr>().is_ok() {
+        format!("[{authority}]")
     } else {
-        "http://127.0.0.1:11434".to_string()
+        authority.to_string()
+    };
+    ensure!(
+        !authority.contains('\\') && !authority.ends_with(':'),
+        "Invalid Ollama URL authority"
+    );
+    let mut parsed = reqwest::Url::parse(&format!("{scheme}://{authority}{suffix}"))
+        .context("Invalid Ollama URL")?;
+    ensure!(
+        parsed.username().is_empty() && parsed.password().is_none(),
+        "Ollama URL cannot contain credentials"
+    );
+    ensure!(
+        parsed.query().is_none() && parsed.fragment().is_none(),
+        "Ollama URL cannot contain a query or fragment"
+    );
+    match parsed.host_str() {
+        Some("0.0.0.0") => parsed.set_host(Some("127.0.0.1"))?,
+        Some("[::]") => parsed.set_host(Some("[::1]"))?,
+        _ => {}
     }
+    let explicit_port = if authority.starts_with('[') {
+        authority.contains("]:")
+    } else {
+        authority.contains(':')
+    };
+    if !has_scheme && !explicit_port {
+        parsed.set_port(Some(11434)).expect("HTTP URL has a host");
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_string())
+}
+
+pub fn normalize_ollama_host(raw: &str) -> String {
+    parse_ollama_host(raw).unwrap_or_else(|_| "http://127.0.0.1:11434".to_string())
 }
 
 pub fn default_log_path() -> PathBuf {
@@ -249,5 +311,13 @@ mod tests {
             normalize_ollama_host("https://llm.local:8443"),
             "https://llm.local:8443"
         );
+        assert_eq!(normalize_ollama_host("::"), "http://[::1]:11434");
+        assert_eq!(normalize_ollama_host("localhost:80"), "http://localhost");
+        assert_eq!(
+            normalize_ollama_host("https://llm.local/ollama/"),
+            "https://llm.local/ollama"
+        );
+        assert!(parse_ollama_host("ftp://localhost:11434").is_err());
+        assert!(parse_ollama_host("http://localhost/api?test=1").is_err());
     }
 }

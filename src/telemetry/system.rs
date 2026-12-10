@@ -1,20 +1,16 @@
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use regex::Regex;
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
+    UpdateKind,
 };
 use tokio::time::sleep;
 
 use crate::models::{CpuTelemetry, MemTelemetry, ProcessTelemetryWire, SystemTelemetry};
 use crate::state::AppState;
-
-static PORT_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"--port[=\s]+(\d+)").unwrap());
-static RUNNER_ARG_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\srunner(\s|$)").unwrap());
-static SERVE_ARG_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\sserve(\s|$)").unwrap());
 
 #[derive(Default)]
 struct PlatformExtras {
@@ -23,13 +19,35 @@ struct PlatformExtras {
     #[cfg(not(windows))]
     last_hard_faults_t: Option<Instant>,
     #[cfg(target_os = "linux")]
-    last_rapl_uj: Option<u64>,
-    #[cfg(target_os = "linux")]
-    last_rapl_t: Option<Instant>,
+    last_rapl: Option<(
+        Instant,
+        std::collections::BTreeMap<std::path::PathBuf, RaplCounter>,
+    )>,
     #[cfg(target_os = "linux")]
     cum_rapl_j: f64,
     #[cfg(windows)]
     win_pdh: Option<windows_native::WinCounters>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+struct RaplCounter {
+    energy_uj: u64,
+    max_uj: Option<u64>,
+}
+
+#[cfg(target_os = "linux")]
+impl RaplCounter {
+    fn delta(self, previous: Self) -> Option<u64> {
+        if self.energy_uj >= previous.energy_uj {
+            Some(self.energy_uj - previous.energy_uj)
+        } else {
+            let max = self.max_uj.filter(|&max| {
+                Some(max) == previous.max_uj && max > previous.energy_uj && max > self.energy_uj
+            })?;
+            Some(max - previous.energy_uj + self.energy_uj)
+        }
+    }
 }
 
 #[derive(Default)]
@@ -45,7 +63,7 @@ struct ExtraSample {
     proc_gpu_mem: HashMap<u32, (u64, u64)>,
 }
 
-fn classify_role(name: &str, cmd: &str) -> &'static str {
+fn classify_role(name: &str, subcommand: Option<&str>) -> &'static str {
     let lower = name.to_ascii_lowercase();
     if lower == "llama-server.exe"
         || lower == "llama-server"
@@ -54,16 +72,31 @@ fn classify_role(name: &str, cmd: &str) -> &'static str {
     {
         return "runner";
     }
-    if RUNNER_ARG_RX.is_match(cmd) {
+    if subcommand == Some("runner") {
         return "runner";
     }
-    if SERVE_ARG_RX.is_match(cmd) {
+    if subcommand == Some("serve") {
         return "serve";
     }
     if lower == "ollama app.exe" || lower == "ollama app" {
         return "tray";
     }
     "client"
+}
+
+fn runner_port(args: &[std::borrow::Cow<'_, str>]) -> Option<u16> {
+    args.iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, arg)| {
+            if arg == "--port" {
+                args.get(i + 1).map(|s| s.as_ref())
+            } else {
+                arg.strip_prefix("--port=")
+            }
+        })
+        .filter_map(|port| port.parse().ok())
+        .rfind(|&port| port > 0)
 }
 
 fn is_ollama_process(name: &str) -> bool {
@@ -78,27 +111,61 @@ fn is_ollama_process(name: &str) -> bool {
         || lower == "ollama app.exe"
 }
 
+#[cfg(target_os = "linux")]
+fn process_memory_and_threads(pid: u32) -> (Option<u64>, Option<usize>) {
+    let threads = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Threads:")?.trim().parse().ok())
+        });
+    let private_resident = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
+        .ok()
+        .and_then(|smaps| {
+            smaps
+                .lines()
+                .filter_map(|line| {
+                    let (field, value) = line.split_once(':')?;
+                    if matches!(field, "Private_Clean" | "Private_Dirty" | "Private_Hugetlb") {
+                        value.split_whitespace().next()?.parse::<u64>().ok()
+                    } else {
+                        None
+                    }
+                })
+                .reduce(u64::saturating_add)
+                .map(|kib| kib.saturating_mul(1024))
+        });
+    (private_resident, threads)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_memory_and_threads(_pid: u32) -> (Option<u64>, Option<usize>) {
+    (None, None)
+}
+
 pub async fn run_system_collector(state: Arc<AppState>) {
-    let (mut sys, mut extras) = tokio::task::spawn_blocking(|| {
-        let mut sys = System::new_with_specifics(
+    let process_kind = ProcessRefreshKind::nothing()
+        .with_cpu()
+        .with_memory()
+        .with_disk_usage()
+        .with_cmd(UpdateKind::OnlyIfNotSet);
+    let (mut sys, mut extras) = tokio::task::spawn_blocking(move || {
+        let sys = System::new_with_specifics(
             RefreshKind::nothing()
                 .with_cpu(CpuRefreshKind::everything())
                 .with_memory(MemoryRefreshKind::everything())
-                .with_processes(ProcessRefreshKind::everything()),
+                .with_processes(process_kind),
         );
-        sys.refresh_cpu_all();
-        sys.refresh_memory();
-        sys.refresh_processes(ProcessesToUpdate::All, true);
         let extras = PlatformExtras::init();
         (sys, extras)
     })
     .await
     .expect("sysinfo init");
 
-    // Short warm-up interval so the very first CPU percentage reading is accurate (<250ms total!)
-    sleep(Duration::from_millis(250)).await;
+    sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL).await;
 
-    let mut prev_io: HashMap<u32, (u64, u64, Instant)> = HashMap::new();
+    let mut prev_io: HashMap<(u32, u64), (u64, u64, Instant)> = HashMap::new();
 
     loop {
         let tick_start = Instant::now();
@@ -106,7 +173,7 @@ pub async fn run_system_collector(state: Arc<AppState>) {
             tokio::task::spawn_blocking(move || {
                 sys.refresh_cpu_all();
                 sys.refresh_memory();
-                sys.refresh_processes(ProcessesToUpdate::All, true);
+                sys.refresh_processes_specifics(ProcessesToUpdate::All, true, process_kind);
 
                 let extra = extras.sample();
                 let now_inst = Instant::now();
@@ -150,7 +217,7 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                 });
 
                 let mut procs = Vec::new();
-                let mut alive_pids = Vec::new();
+                let mut alive_pids = std::collections::HashSet::new();
 
                 for (pid, proc_info) in sys.processes() {
                     let name = proc_info.name().to_string_lossy().to_string();
@@ -158,58 +225,71 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                         continue;
                     }
                     let pid_u32 = pid.as_u32();
-                    alive_pids.push(pid_u32);
+                    let process_key = (pid_u32, proc_info.start_time());
+                    alive_pids.insert(process_key);
 
-                    let cmd_full: String = proc_info
+                    let args: Vec<_> = proc_info
                         .cmd()
                         .iter()
                         .map(|s| s.to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    let role = classify_role(&name, &cmd_full);
-                    let port = PORT_RX
-                        .captures(&cmd_full)
-                        .and_then(|c| c[1].parse::<u16>().ok());
+                        .collect();
+                    let role = classify_role(&name, args.get(1).map(|s| s.as_ref()));
+                    let (port, cmd) = if role == "runner" {
+                        let cmd = args
+                            .iter()
+                            .map(|arg| {
+                                if arg.contains(char::is_whitespace) {
+                                    format!("\"{arg}\"")
+                                } else {
+                                    arg.to_string()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        (runner_port(&args), Some(cmd))
+                    } else {
+                        (None, None)
+                    };
 
                     let disk = proc_info.disk_usage();
-                    let (io_read, io_write) = if let Some((pr, pw, pt)) = prev_io.get(&pid_u32) {
+                    let (io_read, io_write) = if let Some((pr, pw, pt)) = prev_io.get(&process_key)
+                    {
                         let dt = now_inst.duration_since(*pt).as_secs_f64().max(0.001);
-                        let rb = disk.total_read_bytes.saturating_sub(*pr) as f64 / dt;
-                        let wb = disk.total_written_bytes.saturating_sub(*pw) as f64 / dt;
-                        (Some(rb), Some(wb))
+                        let rate =
+                            |curr: u64, prev| curr.checked_sub(prev).map(|bytes| bytes as f64 / dt);
+                        (
+                            rate(disk.total_read_bytes, *pr),
+                            rate(disk.total_written_bytes, *pw),
+                        )
                     } else {
                         (None, None)
                     };
                     prev_io.insert(
-                        pid_u32,
+                        process_key,
                         (disk.total_read_bytes, disk.total_written_bytes, now_inst),
                     );
 
                     // sysinfo reports CPU% in 0..100*logical; normalize to 0..100% of machine (matching sampler.ps1)
-                    let cpu_pct = ((proc_info.cpu_usage() as f64 / logical as f64).max(0.0) * 10.0)
-                        .round()
-                        / 10.0;
+                    let cpu_pct =
+                        ((proc_info.cpu_usage() as f64 / logical as f64).clamp(0.0, 100.0) * 10.0)
+                            .round()
+                            / 10.0;
                     let started = DateTime::from_timestamp(proc_info.start_time() as i64, 0)
                         .map(|dt| dt.to_rfc3339());
                     let gpu_mem = extra.proc_gpu_mem.get(&pid_u32).copied();
+                    let (priv_bytes, threads) = process_memory_and_threads(pid_u32);
 
                     procs.push(ProcessTelemetryWire {
                         pid: pid_u32,
                         name,
                         role: role.to_string(),
                         port,
-                        cmd: if role == "runner" || role == "client" {
-                            Some(cmd_full)
-                        } else {
-                            None
-                        },
+                        cmd,
                         cpu: cpu_pct,
                         ws: proc_info.memory(),
-                        priv_bytes: proc_info
-                            .virtual_memory()
-                            .min(proc_info.memory().saturating_mul(4)),
-                        threads: proc_info.tasks().map(|t| t.len()).unwrap_or(1),
-                        handles: 0,
+                        priv_bytes,
+                        threads,
+                        handles: None,
                         started,
                         io_read,
                         io_write,
@@ -342,37 +422,57 @@ impl PlatformExtras {
             }
         }
 
-        // 2. Linux RAPL package energy from /sys/class/powercap/intel-rapl:*/energy_uj
-        let mut total_uj: u64 = 0;
-        let mut found = false;
+        // Powercap top-level package counters, excluding subzones to avoid double counting.
+        let mut current = std::collections::BTreeMap::new();
         if let Ok(entries) = std::fs::read_dir("/sys/class/powercap") {
             for entry in entries.flatten() {
                 let fname = entry.file_name().to_string_lossy().to_string();
-                // Top-level sockets are intel-rapl:0, intel-rapl:1 (no second colon)
-                if fname.starts_with("intel-rapl:") && fname.matches(':').count() == 1 {
-                    let ej_path = entry.path().join("energy_uj");
-                    if let Ok(raw) = std::fs::read_to_string(ej_path)
-                        && let Ok(uj) = raw.trim().parse::<u64>()
-                    {
-                        total_uj = total_uj.saturating_add(uj);
-                        found = true;
+                if let Some(id) = fname
+                    .strip_prefix("intel-rapl:")
+                    .or_else(|| fname.strip_prefix("amd-rapl:"))
+                    && id.parse::<u32>().is_ok()
+                {
+                    let path = entry.path();
+                    let read_counter = |name| {
+                        std::fs::read_to_string(path.join(name))
+                            .ok()?
+                            .trim()
+                            .parse()
+                            .ok()
+                    };
+                    if let Some(energy_uj) = read_counter("energy_uj") {
+                        current.insert(
+                            path.clone(),
+                            RaplCounter {
+                                energy_uj,
+                                max_uj: read_counter("max_energy_range_uj"),
+                            },
+                        );
                     }
                 }
             }
         }
-        if found {
-            if let (Some(prev_uj), Some(pt)) = (self.last_rapl_uj, self.last_rapl_t) {
-                let dt = now.duration_since(pt).as_secs_f64().max(0.001);
-                if total_uj >= prev_uj {
-                    let delta_j = (total_uj - prev_uj) as f64 / 1_000_000.0;
-                    self.cum_rapl_j += delta_j;
-                    out.cpu_power_w = Some(delta_j / dt);
-                    out.cpu_energy_j = Some(self.cum_rapl_j);
-                }
+        if !current.is_empty()
+            && let Some((previous_t, previous)) = &self.last_rapl
+            && previous.len() == current.len()
+        {
+            let dt = now.duration_since(*previous_t).as_secs_f64();
+            // After suspend a counter might have wrapped more than once. A multi-kW delta
+            // for a single socket also indicates a reset or a change of counter source.
+            if (0.001..=10.0).contains(&dt)
+                && let Some(total_uj) = current.iter().try_fold(0_u64, |total, (path, counter)| {
+                    let delta = counter.delta(*previous.get(path)?)?;
+                    (delta as f64 <= dt * 5_000.0 * 1_000_000.0)
+                        .then(|| total.saturating_add(delta))
+                })
+            {
+                let delta_j = total_uj as f64 / 1_000_000.0;
+                self.cum_rapl_j += delta_j;
+                out.cpu_power_w = Some(delta_j / dt);
+                out.cpu_energy_j = Some(self.cum_rapl_j);
             }
-            self.last_rapl_uj = Some(total_uj);
-            self.last_rapl_t = Some(now);
         }
+        self.last_rapl = (!current.is_empty()).then_some((now, current));
     }
 
     #[cfg(target_os = "macos")]
@@ -412,14 +512,70 @@ impl PlatformExtras {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_runner_subcommands_and_explicit_port_arguments() {
+        assert_eq!(classify_role("ollama", Some("run")), "client");
+        assert_eq!(classify_role("ollama.EXE", Some("runner")), "runner");
+        assert_eq!(classify_role("llama-server", None), "runner");
+        let args = [
+            "/apps/ollama",
+            "runner",
+            "--model",
+            "/my path/blob",
+            "--port=49462",
+        ]
+        .into_iter()
+        .map(std::borrow::Cow::Borrowed)
+        .collect::<Vec<_>>();
+        assert_eq!(runner_port(&args), Some(49462));
+        let args = [
+            "/apps/ollama",
+            "runner",
+            "--not-a-port=123",
+            "--port",
+            "65536",
+        ]
+        .into_iter()
+        .map(std::borrow::Cow::Borrowed)
+        .collect::<Vec<_>>();
+        assert_eq!(runner_port(&args), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn computes_powercap_wraparound_only_with_a_stable_range() {
+        let before = RaplCounter {
+            energy_uj: 990,
+            max_uj: Some(1000),
+        };
+        let wrapped = RaplCounter {
+            energy_uj: 10,
+            max_uj: Some(1000),
+        };
+        assert_eq!(wrapped.delta(before), Some(20));
+        assert_eq!(
+            RaplCounter {
+                max_uj: None,
+                ..wrapped
+            }
+            .delta(before),
+            None
+        );
+    }
+}
+
 #[cfg(windows)]
 mod windows_native {
     use super::ExtraSample;
     use std::mem::MaybeUninit;
     use windows_sys::Win32::System::Performance::{
-        PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_MORE_DATA, PDH_RAW_COUNTER,
-        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhExpandWildCardPathW,
-        PdhGetFormattedCounterValue, PdhGetRawCounterValue, PdhOpenQueryW,
+        PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE,
+        PDH_MORE_DATA, PDH_RAW_COUNTER, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+        PdhExpandWildCardPathW, PdhGetFormattedCounterValue, PdhGetRawCounterValue, PdhOpenQueryW,
     };
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
@@ -536,8 +692,12 @@ mod windows_native {
                     val.as_mut_ptr(),
                 ) == 0
                 {
-                    let v = val.assume_init().Anonymous.doubleValue;
-                    v.is_finite().then_some(v)
+                    let val = val.assume_init();
+                    let v = val.Anonymous.doubleValue;
+                    (matches!(val.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA)
+                        && v.is_finite()
+                        && v >= 0.0)
+                        .then_some(v)
                 } else {
                     None
                 }
@@ -548,7 +708,10 @@ mod windows_native {
             unsafe {
                 let mut raw = MaybeUninit::<PDH_RAW_COUNTER>::zeroed();
                 if PdhGetRawCounterValue(counter, std::ptr::null_mut(), raw.as_mut_ptr()) == 0 {
-                    Some(raw.assume_init().FirstValue)
+                    let raw = raw.assume_init();
+                    (matches!(raw.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA)
+                        && raw.FirstValue >= 0)
+                        .then_some(raw.FirstValue)
                 } else {
                     None
                 }
@@ -566,23 +729,16 @@ mod windows_native {
             out.faults_sec = self.faults_sec.and_then(Self::read_double);
 
             if !self.pkg_power.is_empty() {
-                let sum_mw: f64 = self
+                out.cpu_power_w = self
                     .pkg_power
                     .iter()
-                    .filter_map(|&h| Self::read_double(h))
-                    .filter(|&v| v >= 0.0)
-                    .sum();
-                out.cpu_power_w = Some(sum_mw / 1000.0);
+                    .try_fold(0.0, |sum, &h| Some(sum + Self::read_double(h)?))
+                    .map(|sum_mw| sum_mw / 1000.0);
             }
             if !self.pkg_energy.is_empty() {
-                let sum_j: f64 = self
-                    .pkg_energy
-                    .iter()
-                    .filter_map(|&h| Self::read_raw_i64(h))
-                    .filter(|&v| v >= 0)
-                    .map(|raw| raw as f64 * 3.6e-9) // pWh -> J
-                    .sum();
-                out.cpu_energy_j = Some(sum_j);
+                out.cpu_energy_j = self.pkg_energy.iter().try_fold(0.0, |sum, &h| {
+                    Some(sum + Self::read_raw_i64(h)? as f64 * 3.6e-9)
+                }); // pWh -> J
             }
         }
     }

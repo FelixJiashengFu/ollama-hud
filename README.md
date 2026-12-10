@@ -1,320 +1,283 @@
-<div align="center">
+# Ollama HUD
 
-# ◆ Ollama HUD · Ollama 座舱
+**English** · [简体中文](README.zh-CN.md) · [Web replay demo](https://felixjiashengfu.github.io/ollama-hud/) · [Hugging Face mirror](https://huggingface.co/spaces/felixfufu723/ollama-hud) · [GitHub Releases](https://github.com/FelixJiashengFu/ollama-hud/releases)
 
-**战斗机 HUD 风格的本地大模型实时监控面板 · 现已搭载跨平台 Rust 原生引擎**
+[![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
+[![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-*A fighter-jet HUD dashboard, Terminal TUI, flight recorder & benchmark engine for local [Ollama](https://ollama.com) LLMs — powered by Rust.*
+Ollama HUD is a Rust telemetry dashboard for Ollama. Use the Web cockpit or terminal UI to see whether a request is loading, processing its prompt or generating tokens. Compare decode throughput and time to first token, inspect GPU memory and KV-cache placement when exposed by the runtime, and capture a replay to investigate the same session later. [Ollama](https://ollama.com/)
 
-<p>
-  <a href="https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/FelixJiashengFu/ollama-hud/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Rust-1.85%2B-dea584?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.85+">
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-2f9a68?style=flat-square" alt="Cross-Platform">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5dffa8?style=flat-square" alt="MIT License"></a>
-  <a href="https://github.com/FelixJiashengFu/ollama-hud/stargazers"><img src="https://img.shields.io/github/stars/FelixJiashengFu/ollama-hud?style=flat-square&color=ffb627&logo=github" alt="GitHub Stars"></a>
-</p>
+## What a recording can tell you
 
-<p>
-  <a href="https://felixjiashengfu.github.io/ollama-hud/"><strong>▶ 在线演示 Live Demo</strong></a> ·
-  <a href="https://huggingface.co/spaces/felixfufu723/ollama-hud"><strong>🤗 Hugging Face Space</strong></a> ·
-  <a href="#quick-start"><strong>⚡ 快速开始</strong></a> ·
-  <a href="#cli-tui"><strong>🖥️ 终端 TUI &amp; CLI</strong></a> ·
-  <a href="#prometheus"><strong>📊 Prometheus</strong></a> ·
-  <a href="#english"><strong>🌐 English</strong></a>
-</p>
+![English Cockpit view during the recorded Gemma 4 decode phase, with throughput, context, and GPU memory on the main flight display](docs/views/cockpit.webp)
 
-</div>
+The bundled replay follows `gemma4:12b-it-qat` on an NVIDIA RTX 2080 with 8 GiB of VRAM and an AMD Ryzen 9 9950X3D. The file contains **56 snapshots across 56.852 seconds**, a separate history window of 600 samples, and two flight records. One request took more than 51 s to load before it generated its first token. The replay summary reports a 57.9 s loop, including a one-second hold on its final frame, and a peak observed live rate of 20.57 tok/s. The table gives the requests’ recorded average rates.
 
----
+| Recorded request | Load | Time to first token | Prefill | Decode | Output tokens | Recorded CPU + GPU energy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shorter load | 0.006 s | 0.445 s | 90.09 tok/s | 16.32 tok/s | 328 | 5,017 J |
+| Longer load | 51.78 s | 52.36 s | 75.41 tok/s | 14.01 tok/s | 324 | 10,862 J |
 
-![Ollama HUD 桌面端座舱截图](docs/screenshot.png)
+Both records have `cold: false`, so the table describes an observed difference in loading time. Use repeated controlled runs to attribute that difference to a cause or compare machines. Values are from the two `flights` entries. [Bundled recording](demo/demo.json)
 
-> **关于在线演示**：[Live Demo](https://felixjiashengfu.github.io/ollama-hud/) 回放的是作者电脑（RTX 2080 8GB · Ryzen 9 9950X3D · 16GB 内存 · `gemma4:12b-it-qat`）上录制的真实遥测数据。在本机运行 `ollama-hud` 后，即可实时监控你自己的硬件与模型。
-
-<details>
-<summary><strong>📱 查看移动端座舱界面（同一 Wi-Fi 扫码即看，内置离线 SVG 二维码）</strong></summary>
-<br>
-<div align="center">
-  <img src="docs/phone.png" alt="Ollama HUD 手机端界面" width="360">
-</div>
-</details>
-
----
-
-## 🦀 v0.2 Rust 原生引擎升级亮点
-
-Ollama HUD 现已引入**高性能、零运行时依赖的 Rust 原生引擎**（保留旧版 Deno 脚本作为兼容备选），将启动延迟从 6 秒压到毫秒级，并将座舱从 Windows 扩展到 **Windows / macOS (Apple Silicon Metal) / Linux**：
-
-| 维度 | 🦀 Rust 原生引擎（默认推荐） | 🦕 旧版 Deno + PowerShell（兼容保留） |
-| --- | --- | --- |
-| **启动时间** | **< 20 ms**（即时就绪） | ~6 秒（PowerShell 编译与计数器预热） |
-| **资源占用** | **~10 MB 内存 · < 0.2% CPU** | ~100+ MB 内存（Deno + PowerShell + WMI） |
-| **支持平台** | **Windows · macOS (Apple Silicon) · Linux** | 仅 Windows |
-| **运行时依赖** | **单二进制文件，内置前端 HTML** | 需安装 Deno 2.x + PowerShell |
-| **GPU 遥测** | **NVIDIA (`nvidia-smi`) · Apple Silicon (`IOAccelerator` 免 sudo) · AMD (Linux DRM sysfs)** | 仅 NVIDIA |
-| **CPU 功耗** | **Windows PDH RAPL · Linux `powercap` RAPL** | Windows PowerShell RAPL |
-| **手机二维码** | **内置原生离线 SVG 二维码（零外网 CDN）** | 需外网加载 cdnjs |
-| **高级能力** | **终端 HUD (`tui`) · 基准测试 CLI (`bench`) · 黑匣子录制/回放 · 持久化日志 · Prometheus `/metrics`** | 仅基础 Web SSE 服务 |
-
----
-
-## 🎯 座舱仪表一览
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### ✈️ 实时飞行仪表
-- **HUD 主仪表**：解码速度带（tok/s）、显存高度带（MiB）、上下文航向带；俯仰 = GPU 利用率，横滚 = CPU/GPU 负载差；自动显示当前阶段（加载中 / 预填充 / 解码 / 待命 / 停机）。
-- **引擎 · 显卡**：计算/显存控制器利用率、温度、功耗与功率墙、核心/显存频率、风扇、性能档位、PCIe 总线、限频原因；Apple Silicon 免 root 读取 Metal 利用率与统一内存分配。
-- **系统 · 处理器与内存**：CPU 总占用与每逻辑核柱图、频率、**RAPL 封装功耗**、**CPU+GPU 总功耗**、内存/提交/交换、硬缺页率，以及 Ollama 各进程实时开销。
-- **告警面板**：CPU 分载、显存将满、内存吃紧、换页、过热、降频、上下文将满/截断、即将卸载等 12 路告警灯 + 闪烁式「主警戒 / 主警告」。
-
-</td>
-<td width="50%" valign="top">
-
-### 🧪 载荷剖析、试飞与工程观测
-- **载荷 · 模型信息**：参数量、稠密 / MoE 架构、量化与平均位宽（bpw）、磁盘/内存占用、注意力头与滑窗结构、原生上下文上限、能力标签。
-- **挂载 · 层与缓存分配**：逐层可视化 GPU vs CPU 分布、权重与 KV 缓存（含 SWA / 全局滑窗）位置与精度、推理线程、计算后端（CUDA / Metal / ROCm / Vulkan）、Flash Attention、加载耗时。
-- **试飞与跨设备飞行记录**：一键短答 / 巡航 / 长输入 / 代码试飞，支持冷启动；自动捕获终端 `ollama run` 及外部客户端请求；Rust 引擎持久化存储 `flights.jsonl`，电脑与手机共享同一份记录，支持 CSV 导出与模型统计。
-- **黑匣子录制与回放**：网页端一键录制并导出**自动脱敏路径**的回放 JSON，随时用 `--replay` 复盘。
-
-</td>
-</tr>
-</table>
-
----
-
-## 🏗️ 系统架构
-
-```mermaid
-flowchart LR
-    subgraph Sources["遥测数据源 Telemetry Sources"]
-        O["Ollama API: /api/ps · /show · /tags"]
-        S["llama-server: /slots · /props (200ms)"]
-        L["Ollama server.log: 层分配 · KV · 精确耗时"]
-        G["GPU 采集: nvidia-smi · Apple Metal · AMD DRM"]
-        H["OS 原生采样: Win32 PDH · Linux RAPL · macOS Mach"]
-    end
-
-    subgraph Core["🦀 Ollama HUD Rust Core (Single Binary)"]
-        E["状态汇聚与能耗积分引擎 (梯形 GPU + RAPL)"]
-        R["黑匣子录制与回放 (statics 去重 + 路径脱敏)"]
-        DB["持久化飞行日志 (flights.jsonl + 统计聚合)"]
-    end
-
-    subgraph Outputs["多端呈现与集成"]
-        W["✈️ Web 战斗机座舱 (SSE 250ms · 单文件嵌入)"]
-        M["📱 手机局域网视图 (访问码 Cookie + 离线 SVG 二维码)"]
-        T["🖥️ 终端 HUD TUI (SSH / 无头服务器直连)"]
-        P["📊 Prometheus /metrics (Grafana 无缝接入)"]
-    end
-
-    O & S & L & G & H --> E
-    E <--> R
-    E <--> DB
-    E --> W & M & T & P
-```
-
----
-
-<a id="quick-start"></a>
-## ⚡ 快速开始
-
-### 方式一：一键脚本启动（自动优先使用 Rust 原生引擎）
-
-```bash
-git clone https://github.com/FelixJiashengFu/ollama-hud.git
-cd ollama-hud
-```
-
-- **Windows**：双击 `Start-Cockpit.cmd`（优先使用 `ollama-hud.exe`，若已安装 Rust 会自动编译，无 Rust 时平滑回退到 Deno）。
-- **macOS / Linux**：
-  ```bash
-  ./start-cockpit.sh
-  ```
-
-浏览器自动打开 <http://127.0.0.1:8765/>。在终端运行 `ollama run 模型名` 或在座舱里点「**起飞**」，全部仪表立即响应。
-
-### 方式二：通过 Cargo 安装或源码编译
-
-需要 Rust 1.85+（<https://rustup.rs>）：
-
-```bash
-# 直接编译运行（开启局域网扫码 + 自动打开浏览器）
-cargo run --release -- --open --lan
-
-# 或全局安装为命令行工具
-cargo install --path .
-ollama-hud --open --lan
-```
-
-### 方式三：免编译下载预编译二进制
-
-前往 [GitHub Releases](https://github.com/FelixJiashengFu/ollama-hud/releases) 下载对应平台的单文件压缩包（Windows x64 / macOS Apple Silicon / macOS Intel / Linux x64），解压即可运行，无需安装 Rust 或 Deno。
-
----
-
-<a id="cli-tui"></a>
-## 🖥️ Rust 命令行与终端 TUI 座舱
-
-编译后单个 `ollama-hud` 二进制同时提供 **Web 服务、终端 HUD、基准测试套件与回放分析**四种模式：
-
-### 1. Web 座舱服务（默认）
-
-```bash
-# 本机 + 局域网手机扫码 + 自动打开浏览器
-ollama-hud --open --lan
-
-# 开启黑匣子录制，退出时自动导出路径脱敏的回放 JSON
-ollama-hud --open --record my-flight.json
-
-# 离线回放任意录制文件（无需启动 Ollama 即可体验完整后端与指标）
-ollama-hud --open --replay demo/demo.json --replay-speed 1.5
-```
-
-### 2. 终端战斗机 HUD（TUI 模式 — SSH / Linux 服务器利器）
-
-```bash
-# 本机独立启动终端 HUD（无需浏览器）
-ollama-hud tui
-
-# 远程连接局域网里的 GPU 服务器座舱
-ollama-hud tui --url http://192.168.1.10:8765 --key <你的访问码>
-
-# 无需安装 Ollama，直接用内置录制数据预览终端 HUD！
+```sh
+ollama-hud replay-info demo/demo.json
+ollama-hud serve --open --replay demo/demo.json
 ollama-hud tui --replay demo/demo.json
 ```
 
-> TUI 快捷键：`q` / `Esc` 退出 · `p` / `Space` 暂停画面 · `r` 启停录制 · `↑` / `↓` 滚动飞行记录
+The public demo plays the bundled file in the browser. A local `serve --replay` session feeds the same recording to the Web dashboard, terminal clients and HTTP endpoints. Run in live mode for your own measurements.
 
-### 3. 自动化基准测试套件 (`bench`)
+## Install and start
 
-```bash
-# 运行全套预设（短答 / 巡航 / 长输入 / 代码），重复 3 轮并导出 JSON 与 CSV 报告
-ollama-hud bench --model gemma4:12b-it-qat --repeat 3 --json report.json --csv report.csv
+### Run the replay or monitor your machine
 
-# 测量冷启动加载时间 + 首字延迟（每次自动卸载模型再重新载入）
-ollama-hud bench --model qwen3:8b --presets sprint,cruise --cold --ctx 8192
+Building from source requires Rust 1.88 or later. The replay runs without Ollama. For live monitoring, start Ollama locally and have a model installed. Any local model works for getting started. The examples below use `qwen3:4b`. [Install Rust](https://rustup.rs/)
+
+```sh
+git clone https://github.com/FelixJiashengFu/ollama-hud.git
+cd ollama-hud
+
+# Replay the recorded session
+cargo run --locked --release -- serve --open --replay demo/demo.json
+
+# Or start live monitoring in another run
+cargo run --locked --release -- serve --open
 ```
 
-自动输出每次试飞的 TTFT、预填速度、解码速度、加载耗时，以及汇总的 **Mean / P50 / P95** 统计指标。
+Use the loopback address printed in the terminal, normally <http://127.0.0.1:8765/>. On machines without a graphical session, omit `--open`. To create live activity from a separate terminal, run the following commands or use the Web generation panel.
 
-### 4. 回放文件信息速览 (`replay-info`)
-
-```bash
-ollama-hud replay-info demo/demo.json
+```sh
+ollama pull qwen3:4b
+ollama run qwen3:4b
 ```
 
----
+To put the HUD executable on your Cargo bin path, run `cargo install --path . --locked`. A source checkout also includes `./start-cockpit.sh` for macOS and Linux and `Start-Cockpit.cmd` for Windows. The launchers open a loopback-only dashboard by default. Pass `--open --lan` explicitly for phone access. The Windows launcher can fall back to the legacy Deno and PowerShell server from a source checkout. That fallback provides Web telemetry, generation and history. The terminal UI, recording, Prometheus and shared persistent flight records are provided by the Rust engine.
 
-## 📱 用手机查看（零外网离线二维码）
+### Release package targets
 
-1. 手机与电脑连接**同一个 Wi-Fi**。
-2. 点击桌面仪表盘右上角的「**手机**」，用手机相机或浏览器扫描二维码。
-3. Windows 首次开启 `--lan` 遇到防火墙提示时，勾选「专用网络」并允许访问。
+The source build above works independently of GitHub Releases. The tag-based workflow packages the binary, the bundled replay, both READMEs, the documentation assets and the platform launcher. If an archive is listed for your version, extract it and run `./ollama-hud --open` on macOS or Linux or `.\ollama-hud.exe --open` in PowerShell. Verify its SHA-256 against the release's `SHA256SUMS.txt`.
 
-- **访问保护**：访问码自动保存在本地 `.cockpit-key`（绝不上传）；扫码一次后自动换取 `HttpOnly` Cookie，后续可直接打开局域网地址。删掉 `.cockpit-key` 重启即可作废旧访问码。
-- **完全离线**：Rust 引擎直接通过 `/api/lan` 下发原生 SVG 二维码，不依赖任何第三方 CDN。
-
----
-
-<a id="prometheus"></a>
-## 📊 Prometheus 与 API 接口
-
-Rust 引擎除实时 SSE 外，还暴露完整的观测与集成端点：
-
-| 端点 | 方法 | 用途 |
+| Platform | Target | Archive name |
 | --- | --- | --- |
-| `/api/stream` | `GET` | 250ms 实时遥测 SSE 事件流 |
-| `/api/snapshot` | `GET` | 单次 JSON 快照（适合 Waybar / SketchyBar / 脚本） |
-| `/api/history` | `GET` | 最近 10 分钟（600 点）1Hz 历史曲线 |
-| `/api/flights` | `GET` / `POST` / `DELETE` | 跨设备持久化飞行日志（`flights.jsonl`） |
-| `/api/stats` | `GET` | 按模型汇总的平均/峰值速度、TTFT、能耗与能效 |
-| `/api/record/start` · `stop` · `export` | `POST` / `GET` | 黑匣子实时录制控制与脱敏 JSON 导出 |
-| `/api/health` | `GET` | 引擎版本、平台、运行时间与链路健康状态 |
-| `/metrics` | `GET` | **Prometheus / OpenMetrics 指标端点** |
+| Windows x64 | `x86_64-pc-windows-msvc` | `ollama-hud-x86_64-pc-windows-msvc.zip` |
+| macOS Apple Silicon | `aarch64-apple-darwin` | `ollama-hud-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `x86_64-apple-darwin` | `ollama-hud-x86_64-apple-darwin.tar.gz` |
+| Linux x64 | `x86_64-unknown-linux-gnu` | `ollama-hud-x86_64-unknown-linux-gnu.tar.gz` |
 
-Prometheus 抓取配置示例：
+[Releases](https://github.com/FelixJiashengFu/ollama-hud/releases) · [Build and packaging workflow](.github/workflows/release.yml)
+
+## Web views and language
+
+Use **Layout** to switch views and the language control to switch between English and Simplified Chinese. These preferences are saved in the current browser. View changes affect panel arrangement and visual density while preserving the telemetry source and current session.
+
+| View | When to use it |
+| --- | --- |
+| **Cockpit** | Read live throughput, GPU load and context from the original fighter-jet instrument layout. |
+| **Operations** | Keep live metrics and recent flights visible in a light console. |
+| **Bench Lab** | Put generation controls and the latest traces close together while testing prompts, context and thinking modes. |
+| **Compact** | Fit more readings and tables into smaller spaces with a low-glare layout. |
+
+Open **Guides** in the Web toolbar for walkthroughs on connecting, reading latency and throughput, running repeatable benchmarks, diagnosing context and KV-cache pressure, interpreting thinking and tool use, exporting recordings, and setting up phone access or Prometheus. Interface terminology follows the selected language. Model tags, API field names, units and raw diagnostics retain their source spelling.
+
+<details>
+<summary>See how the other three views lay out the same recording</summary>
+
+| Operations · Simplified Chinese | Bench Lab · English |
+| --- | --- |
+| ![Light Operations view with the telemetry trends and flight record side by side](docs/views/operations.webp) | ![Warm Bench Lab view with the recorded test result next to trends and the flight log](docs/views/bench.webp) |
+
+**Compact · Simplified Chinese**
+
+![Dark Compact view with GPU, CPU and model details in one row and a condensed flight display below](docs/views/compact.webp)
+
+The screenshots show different instants during playback of the bundled file. [Open the replay demo](https://felixjiashengfu.github.io/ollama-hud/)
+
+</details>
+
+## Practical workflows
+
+### Measure prompt processing and generation separately
+
+1. Pick a model in the Web generation panel or use `bench`. Keep the prompt, model tag, context, thinking mode and token limit fixed when comparing runs.
+2. Use **Sprint** for responsiveness, **Cruise** for a longer generation, **Long input** for prompt processing, and **Code** for a code-generation prompt.
+3. Compare the final prefill and decode rates separately from time to first token. Time to first token includes the client's wait and can be influenced by loading, queuing and prompt processing.
+4. Repeat the same workload. Compare warm and unload-before-run results in separate groups. Avoid overlapping model requests when comparing energy and report the available power channels.
+
+```sh
+ollama run qwen3:4b "Reply with OK."
+ollama-hud bench --model qwen3:4b --presets sprint --repeat 3 --think off --json warm.json --csv warm.csv
+ollama-hud bench --model qwen3:4b --presets sprint --repeat 3 --think off --cold --json cold.json --csv cold.csv
+ollama-hud bench --model qwen3:4b --prompt "Give two practical uses of a ring buffer." --max-tokens 128 --ctx 4096
+```
+
+The CLI sends streaming `/api/generate` requests. It starts TTFT at request dispatch and stops at the first nonempty response or thinking chunk. Ollama supplies generation counts and durations in the final stream object. The table reports per-run values. The summary pools successful runs and includes decode mean, P50 and P95. Use a single preset per report for percentiles of a specific workload. Benchmark reports and dashboard flight records are saved separately. `--cold` requests an unload before each run and verifies that the model is absent from `/api/ps`. The operating system can still cache model files. [Ollama Generate API](https://docs.ollama.com/api/generate)
+
+### Investigate a slowdown
+
+| Symptom | What to compare |
+| --- | --- |
+| First response arrives late, then generation is normal | Check load duration and prefill throughput. A larger prompt or thinking output changes what the initial wait means. |
+| Generation becomes slower with the same model and prompt | Compare the CPU/GPU layer split, memory pressure, observed clocks and temperature. Use the same context and generation settings before changing one variable. |
+| Context warning or unexpected context usage | Compare the runner context limit with the model's advertised limit and the request's context setting. Long conversations, templates and thinking can add tokens beyond the visible text. |
+| Host GPU is missing while Ollama is reachable | If the endpoint is remote, run HUD alongside Ollama or attach to a HUD instance on that machine to see its hardware and runtime logs. |
+| Power, placement or cache fields are blank | Confirm the matching driver counter or log field exists. A missing value means the collector lacks a reading for that metric. |
+
+### Observe reasoning and tool-enabled requests
+
+In **Test Flight**, use the same model and prompt for the supported thinking settings. TTFT can mark the first thinking fragment, which may arrive before the first text of the answer. Use the model's default when it requires named thinking levels. To investigate tool use, send an Ollama Chat API request with tools from an external client and observe the runtime telemetry HUD can read. The built-in test panel uses the Generate API for text prompts. [Thinking settings](https://docs.ollama.com/capabilities/thinking) · [Tool calling](https://docs.ollama.com/capabilities/tool-calling)
+
+### Filter and export flight records
+
+In **Flight log**, search by model and filter by request source to compare built-in test flights with requests from other clients. Rows labeled **Estimated** use sampled runner telemetry. Use **Export** to download the current selection as CSV. The CSV uses the same column identifiers in both languages and includes empty cells for unavailable measurements.
+
+### Record, replay and share a run
+
+Use **Record** in the Web toolbar to start sampling and **Stop & export** to download the JSON. From the CLI, start recording at launch and press Ctrl+C for a graceful exit and export. On Unix, the service also flushes the recording on SIGTERM.
+
+```sh
+ollama-hud serve --record session.recording.json
+ollama-hud replay-info session.recording.json
+ollama-hud serve --open --replay session.recording.json --replay-speed 1.5
+```
+
+The recorder stops after 7,200 snapshots, about 30 minutes at the default 250 ms broadcast interval. The export endpoint `GET /api/record/export` can download the captured frames while they remain in the current session. A bundle can also include history, flight summaries and runtime metadata. It redacts common username segments in filesystem paths. Inspect exported content for internal hostnames, model names and other identifying data before sharing it. Flights and a replay file serve different purposes. The flight log is a row per captured run, and the replay preserves timestamped telemetry snapshots.
+
+### View the dashboard on a phone
+
+1. Run `ollama-hud serve --open --lan` on the Ollama host and connect both devices to the same trusted network.
+2. Open **Phone access** on the host and scan its locally generated QR code. If there are several network adapters, choose the address on your phone's network.
+3. When prompted by the host firewall, allow access from the intended private network.
+
+LAN mode listens on all IPv4 interfaces. The scan exchanges the access key for an HttpOnly cookie. A client with the key can use the dashboard's remote actions. Keep the key private and use the listener only on trusted networks because the built-in server uses HTTP. To rotate an access key, stop the process, remove the relevant `.cockpit-key` file, and restart. A legacy key in the working directory takes precedence over the one in the configured data directory.
+
+## Terminal UI
+
+```sh
+ollama-hud tui
+ollama-hud tui --replay demo/demo.json --lang zh --view focus
+ollama-hud tui --url http://192.168.1.10:8765 --key ACCESS_KEY
+```
+
+The terminal interface can sample locally, replay a file, or attach to an existing HUD server. Pass `--record PATH` when sampling locally to start a capture on launch. Start the server in the machine or network you want to observe. Use `COCKPIT_KEY` when attaching to a LAN server and you prefer to supply the key via the environment.
+
+| Keyboard | Action |
+| --- | --- |
+| `Tab` | Cycle through Cockpit, Inference and Flight log views. |
+| `l` | Switch between English and Simplified Chinese. |
+| `p` or `Space` | Pause or resume the display while collection, replay and recording continue. |
+| `↑` / `↓` or `k` / `j` | Scroll flight records. |
+| `r` | Stop and save a standalone capture started with `--record <PATH>`, or start another capture to the same path. |
+| `q`, `Esc` or Ctrl+C | Exit and save a pending standalone capture. |
+
+## Architecture and data sources
+
+```mermaid
+flowchart LR
+    O["Ollama API<br/>link and loaded models"] --> S["Rust session state"]
+    L["Local runner /slots and /props<br/>server.log"] --> S
+    H["GPU, OS and process collectors"] --> S
+    S --> F["Flight log and rolling history"]
+    S --> R["Replay recording"]
+    R --> S
+    S --> W["Web and remote TUI<br/>SSE snapshots"]
+    S --> T["Standalone terminal UI"]
+    S --> P["JSON API and Prometheus"]
+```
+
+| Source | Readings | Availability |
+| --- | --- | --- |
+| Ollama `/api/ps`, `/api/version`, `/api/show`, `/api/tags` | Loaded models, residency, model architecture and metadata | `/api/ps` polls about once per second. Metadata is fetched on connect or when needed and is cached. |
+| Local runner `/slots`, `/props` and `server.log` | Request phase, context, live decode, model placement and runtime timings | Depends on local runner discovery, exposed fields and the log's format and permissions. Poll targets are approximately 200 ms for slots and 500 ms for log updates. Each runner reports only its tracked active slot, including when requests run concurrently. |
+| NVIDIA `nvidia-smi` | GPU utilization, memory, temperature, power, clocks and other supported fields | Compatible driver and executable on the monitored host. The collector tries queries supported by the installed driver. |
+| Apple Silicon `ioreg` and Linux AMD DRM `sysfs` | Apple GPU activity and unified-memory allocation, or AMD utilization, VRAM and exposed sensors | Apple GPUs share system memory. Available readings depend on what IOAccelerator exposes. AMD readings require readable driver files exposed via sysfs. |
+| `sysinfo` and platform-specific OS counters | CPU, RAM, swap, Ollama process usage, paging and CPU package power where available | Windows PDH energy meters and Linux powercap RAPL counters are conditional on the hardware, OS and permissions. |
+
+Run HUD on the inference host for its GPU, process, log and runner telemetry. The engine reads the Ollama log and private runner endpoints when the configured Ollama address is loopback. With a remote Ollama address, the model metadata comes from that remote HTTP API and host hardware readings come from the HUD machine.
+
+### Energy and units
+
+For two consecutive valid GPU board-power samples, the added energy is `(P₀ + P₁) / 2 × Δt`, with power in watts and elapsed time in seconds. The collector skips missing samples and intervals longer than ten seconds. CPU energy uses the change in exposed package energy counters. The engine extrapolates a recent reading by at most two seconds when a power sample is available. A request estimate uses the difference between the cumulative readings at the ends of its observation window. These are host-level devices shared by processes, so overlapping requests or background work can contribute to the same reading. Combined W and J represent the available CPU package and GPU board channels, excluding other components and power supply losses. Compare energy efficiency in `tok/J` only across runs with the same measurement coverage. `MiB` and `GiB` use binary units.
+
+## HTTP API and Prometheus
+
+Use the address printed on startup. These routes are served by the Rust engine. LAN clients need an authenticated session.
+
+| Method | Route | Data or action |
+| --- | --- | --- |
+| GET | `/api/health` | Engine version, platform, uptime, recording state and Ollama reachability. |
+| GET | `/api/snapshot` | Current telemetry as JSON. |
+| GET | `/api/stream` | Initial snapshot followed by live server-sent events. Default interval is 250 ms. |
+| GET | `/api/history` | Up to 600 samples at approximately one sample per second in live mode. |
+| GET | `/api/flights`, `/api/stats` | Flight records and per-model summaries. |
+| POST, DELETE | `/api/flights` | Add a flight record or clear the store. |
+| GET | `/api/lan` | LAN pairing information, with pairing URLs and QR code available on loopback. |
+| POST | `/api/record/start`, `/api/record/stop` | Start or stop snapshot recording. |
+| GET | `/api/record/status`, `/api/record/export` | Inspect recording progress or export its JSON. |
+| GET | `/metrics` | Prometheus text exposition. |
+| GET, POST | `/ollama/api/tags`, `/ollama/api/ps`, `/ollama/api/generate` | Forwards model lists and generation to Ollama in live mode. Tags and model residency use GET. Generation uses POST. |
+
+```sh
+curl -fsS http://127.0.0.1:8765/api/health
+curl -fsS http://127.0.0.1:8765/api/snapshot
+curl -fsSN http://127.0.0.1:8765/api/stream
+```
+
+Prometheus example for a collector running on the same machine as HUD.
 
 ```yaml
 scrape_configs:
-  - job_name: "ollama-hud"
+  - job_name: ollama-hud
     scrape_interval: 2s
     static_configs:
       - targets: ["127.0.0.1:8765"]
 ```
 
----
+Start with `ollama_hud_decode_tokens_per_second`, `ollama_hud_models_loaded`, `ollama_hud_gpu_memory_used_mib`, and `ollama_hud_gpu_power_watts`. Prometheus's built-in `up` reports scrape success. The separate `ollama_hud_up` follows the Ollama link in the current snapshot, including the recorded link during replay. `ollama_hud_replay` is `1` for recorded telemetry and `0` for live mode. A missing hardware metric can indicate an unavailable counter. [Metric definitions](src/metrics.rs)
 
-## 📡 数据来源与能耗口径
+To graph decode throughput only for live HUD targets, match the two series by job and instance.
 
-| 来源 | 采集内容 | 平台 | 频率 |
-| --- | --- | --- | --- |
-| Ollama `/api/ps` `/api/show` `/api/tags` | 已载入模型、显存占比、驻留倒计时、架构、参数量、量化、许可证 | 全平台 | 1 秒 |
-| `llama-server` `/slots` `/props` | **任何客户端**的实时解码速度、上下文占用、预填/解码阶段、上下文截断平移 | 全平台 | 0.2 秒 |
-| Ollama `server.log` | GPU/CPU 层分布、权重与 KV 缓存分配和精度、后端、Flash Attention、精确请求耗时与截断 | 全平台自动定位 | 0.5 秒 |
-| `nvidia-smi` / Apple `IOAccelerator` / AMD DRM | GPU 利用率、显存、温度、功耗、频率、风扇、PCIe、限频原因 | Win / macOS / Linux | 0.5 秒 |
-| Rust 原生系统采样（`sysinfo` + Win32 PDH / Linux RAPL / macOS `vm_stat`） | CPU 总/每核占用与频率、**RAPL 封装功耗**、内存/交换/硬缺页、Ollama 进程开销 | Win / macOS / Linux | 1 秒 |
-
-> **能耗口径**：GPU 能耗采用功耗时间序列的**梯形积分**，CPU 采用硬件 **RAPL 累计能量计数器**，并非粗略的“瞬时功率 × 时间”。总功耗 = CPU 封装 + 显卡板卡，不含主板、内存、硬盘、风扇及电源转换损耗。
-
----
-
-## 🔒 隐私承诺
-
-全部采集、计算、二维码生成与持久化均**完全在本地运行**，不向任何服务器上传遥测数据。Rust 模式下连手机二维码也由本地直接生成 SVG（零外部 CDN 请求）；网页仅在打开时可选请求一次 GitHub API 显示 Star 数。导出黑匣子回放文件时，引擎会自动将路径中的本机用户名替换为 `you`。
-
----
-
-## ⚙️ 环境变量与项目结构
-
-常用环境变量：`COCKPIT_PORT`（默认 `8765`，被占用时自动顺延）、`OLLAMA_HOST`（默认 `127.0.0.1:11434`）、`OLLAMA_LOG`、`COCKPIT_LAN=1`、`COCKPIT_DATA_DIR`。
-
-```text
-ollama-hud/
-├── Cargo.toml                 # Rust 工程配置（edition 2024）
-├── src/
-│   ├── main.rs                # 入口与子命令调度（serve / tui / bench / replay-info）
-│   ├── server.rs              # Axum HTTP / SSE / 反向代理 / LAN 鉴权 / API
-│   ├── tui.rs                 # Ratatui 终端战斗机 HUD
-│   ├── bench.rs               # 自动化试飞基准测试 CLI
-│   ├── recorder.rs            # 黑匣子录制（去重+脱敏）与离线回放驱动
-│   ├── metrics.rs             # Prometheus /metrics 导出器
-│   ├── storage.rs             # flights.jsonl 持久化与模型统计聚合
-│   ├── log_parser.rs          # Ollama server.log 增量流式解析器
-│   ├── energy.rs              # GPU 梯形积分 + CPU RAPL 能耗追踪器
-│   ├── auth.rs                # 访问码管理、网卡排序与离线 SVG 二维码
-│   └── telemetry/             # Ollama API / 多厂商 GPU / 跨平台系统采样
-├── index.html                 # 战斗机 Web 座舱（单文件，自动嵌入二进制，离线自动演示）
-├── demo/demo.json             # 在线演示与 TUI 预览使用的脱敏真实录制数据
-├── Start-Cockpit.cmd          # Windows 一键启动（Rust 优先，自动兼容 Deno）
-├── start-cockpit.sh           # macOS / Linux 一键启动
-├── server.ts & sampler.ps1    # 保留的旧版 Deno + PowerShell 兼容实现
-└── .github/workflows/         # 跨平台 CI 与自动 Release 构建工作流
+```promql
+ollama_hud_decode_tokens_per_second{job="ollama-hud"}
+  and on (job, instance)
+ollama_hud_replay{job="ollama-hud"} == 0
 ```
 
----
+## Configuration and troubleshooting
 
-<a id="english"></a>
-## English
+| CLI | Environment | Default or behavior |
+| --- | --- | --- |
+| `serve --port` | `COCKPIT_PORT` | Defaults to `8765` and checks up to 19 higher ports. Use `0` for an OS-assigned port. |
+| `serve --lan` | `COCKPIT_LAN` | Disabled by default. The default listener is loopback only. |
+| `--ollama` | `OLLAMA_HOST` | `127.0.0.1:11434` for live modes. A bare hostname uses HTTP on port 11434. An explicit HTTP or HTTPS URL uses its scheme default when the port is omitted and can include a reverse-proxy path. |
+| `--log` | `OLLAMA_LOG` | Auto-detected by OS. Set an explicit readable path when logging is redirected. |
+| `serve --data-dir` | `COCKPIT_DATA_DIR` | OS-local app data directory under `ollama-hud`, with working-directory fallback. |
+| `serve --push-ms` | — | `250` ms between broadcasts. |
+| `serve --ui-file` | — | Override the Web HTML. The server can also use `index.html` from the working directory or the embedded UI. |
+| `tui --key` | `COCKPIT_KEY` | Access key for a remote LAN server. |
 
-**Ollama HUD** is a fighter-jet style real-time telemetry cockpit for local LLMs running in [Ollama](https://ollama.com). Now powered by a **native cross-platform Rust engine** (Windows, macOS Apple Silicon, Linux) with sub-20ms startup, ~10 MB RAM footprint, embedded Web UI, Terminal TUI, benchmark CLI, flight recorder/replay, and Prometheus metrics.
+- **HUD starts, Ollama unavailable**. Check the Ollama service and `/api/version` on the configured endpoint. `/api/health` has separate engine and Ollama status fields.
+- **Model shows up only after a request**. `/api/ps` lists resident models. An installed model may have to be loaded first.
+- **HTTP metadata works, but placement/caches are missing**. Verify runner discovery and pass `--log` for the correct log file. When Linux sends logs to systemd, inspect with `journalctl -u ollama` and arrange a readable file if you need the HUD log parser.
+- **Phone has no connection**. Check that `--lan` is enabled and the printed port and IPv4 address are reachable from the phone. Guest Wi-Fi may isolate clients.
+- **Looking for persistent runs**. The Rust server stores live flights in `flights.jsonl` in its data directory. Replay sessions use a separate in-memory store. Browser preferences are stored locally per origin.
+- **No GPU or power metric**. Check the collector and drivers on the monitored host. CPU, model and inference information can still be available.
 
-### Highlights
-- **Real-time Fighter-Jet Cockpit (Web & Terminal TUI)**: live decode speed (`tok/s`), TTFT, prefill speed, VRAM/RAM, per-layer GPU vs CPU offload strip, KV-cache sizing & precision, GPU & RAPL CPU power, per-request energy (`J`) & efficiency (`tok/J`), context truncation, hard page faults, and 12 cockpit warning annunciators.
-- **Tracks Every Client**: captures not only built-in test flights but also terminal `ollama run` and third-party API requests via the `llama-server` `/slots` endpoint and `server.log`.
-- **Cross-Platform Hardware Telemetry**: NVIDIA (`nvidia-smi`), Apple Silicon Metal (`IOAccelerator`, rootless), AMD Linux DRM (`sysfs`), Windows Win32/PDH RAPL, and Linux `powercap` RAPL.
-- **Built-in Engineering Tools**:
-  - `ollama-hud --open --lan` — single-binary web server with offline SVG QR phone pairing.
-  - `ollama-hud tui` — terminal HUD (`--url` for remote SSH/LAN rigs, `--replay demo/demo.json` for instant preview).
-  - `ollama-hud bench --model <name> --cold --repeat 3 --json out.json` — automated benchmark suite with P50/P95 stats.
-  - `ollama-hud --record flight.json` / `--replay flight.json` — sanitized black-box recorder & offline replayer.
-  - `GET /metrics` — Prometheus / OpenMetrics exporter for Grafana dashboards.
-- **Live Static Demo**: <https://felixjiashengfu.github.io/ollama-hud/> · [Hugging Face Space](https://huggingface.co/spaces/felixfufu723/ollama-hud)
+## Development checks
 
----
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo run --locked -- replay-info demo/demo.json
+```
 
-## 📄 许可证 License
+| Area | Source |
+| --- | --- |
+| CLI, serving and terminal UI | [cli.rs](src/cli.rs) · [server.rs](src/server.rs) · [tui.rs](src/tui.rs) |
+| Sampling and runtime state | [telemetry](src/telemetry) · [log_parser.rs](src/log_parser.rs) · [state.rs](src/state.rs) |
+| Flight log and replay | [storage.rs](src/storage.rs) · [recorder.rs](src/recorder.rs) · [demo.json](demo/demo.json) |
+| Timing, energy and integration | [bench.rs](src/bench.rs) · [energy.rs](src/energy.rs) · [metrics.rs](src/metrics.rs) |
+| UI and release checks | [index.html](index.html) · [Guide content](guides.js) · [integration tests](tests/integration.rs) · [CI](.github/workflows/ci.yml) |
 
-[MIT](LICENSE) © 2026 Jiasheng Fu
+[MIT License](LICENSE) © 2026 Jiasheng Fu

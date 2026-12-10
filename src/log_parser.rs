@@ -85,15 +85,21 @@ static RX: LazyLock<Patterns> = LazyLock::new(|| {
 });
 
 const MAX_TASKS: usize = 500;
-const MAX_READ_CHUNK: usize = 16 * 1024 * 1024;
+const MAX_LOADS: usize = 128;
+const MAX_READ_CHUNK: usize = 1024 * 1024;
+const MAX_LINE_BYTES: usize = 64 * 1024;
+const ANCHOR_BYTES: usize = 64;
 
 #[derive(Debug, Default)]
 pub struct LogParser {
     pub offset: u64,
-    pub rest: String,
+    rest: Vec<u8>,
+    anchor: Vec<u8>,
+    discarding_line: bool,
     pub ok: bool,
     pub err: Option<String>,
     pub current_port: Option<u16>,
+    observed_ports: Vec<u16>,
     kv_kind: String,
     pub loads: HashMap<u16, LoadInfo>,
     pub tasks: HashMap<String, TaskInfo>,
@@ -101,70 +107,95 @@ pub struct LogParser {
 }
 
 impl LogParser {
+    pub(crate) fn set_observed_ports(&mut self, ports: impl Iterator<Item = u16>) {
+        self.observed_ports.clear();
+        self.observed_ports.extend(ports);
+        self.observed_ports.sort_unstable();
+        self.observed_ports.dedup();
+    }
+
     pub fn poll_file(&mut self, path: &Path) {
-        let meta = match std::fs::metadata(path) {
-            Ok(m) => m,
+        match self.read_file(path) {
+            Ok(()) => {
+                self.ok = true;
+                self.err = None;
+            }
             Err(e) => {
                 self.ok = false;
                 self.err = Some(e.to_string());
-                return;
-            }
-        };
-        let len = meta.len();
-        if len < self.offset {
-            self.offset = 0;
-            self.rest.clear();
-        }
-        if len > self.offset {
-            match File::open(path) {
-                Ok(mut f) => {
-                    if let Err(e) = f.seek(SeekFrom::Start(self.offset)) {
-                        self.ok = false;
-                        self.err = Some(e.to_string());
-                        return;
-                    }
-                    let to_read = ((len - self.offset) as usize).min(MAX_READ_CHUNK);
-                    let mut buf = vec![0u8; to_read];
-                    match f.read(&mut buf) {
-                        Ok(n) => {
-                            self.offset += n as u64;
-                            let text = String::from_utf8_lossy(&buf[..n]);
-                            self.ingest_chunk(&text);
-                        }
-                        Err(e) => {
-                            self.ok = false;
-                            self.err = Some(e.to_string());
-                            return;
-                        }
-                    }
-                }
-                Err(e) => {
-                    self.ok = false;
-                    self.err = Some(e.to_string());
-                    return;
-                }
             }
         }
-        self.ok = true;
-        self.err = None;
+    }
+
+    fn read_file(&mut self, path: &Path) -> std::io::Result<()> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let mut replaced = len < self.offset;
+        if !replaced && !self.anchor.is_empty() {
+            // An anchor detects rotation and copy-truncate even if the new log has already
+            // grown past the previous offset, and works on all three supported platforms.
+            file.seek(SeekFrom::Start(self.offset - self.anchor.len() as u64))?;
+            let mut anchor = [0; ANCHOR_BYTES];
+            let check = &mut anchor[..self.anchor.len()];
+            match file.read_exact(check) {
+                Ok(()) => replaced = check != self.anchor,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => replaced = true,
+                Err(e) => return Err(e),
+            }
+        }
+        if replaced {
+            *self = Self {
+                observed_ports: std::mem::take(&mut self.observed_ports),
+                ..Self::default()
+            };
+        }
+
+        let to_read = len.saturating_sub(self.offset).min(MAX_READ_CHUNK as u64);
+        if to_read > 0 || replaced {
+            file.seek(SeekFrom::Start(self.offset))?;
+            let mut chunk = Vec::with_capacity(to_read as usize);
+            file.take(to_read).read_to_end(&mut chunk)?;
+            if chunk.len() >= ANCHOR_BYTES {
+                self.anchor.clear();
+                self.anchor
+                    .extend_from_slice(&chunk[chunk.len() - ANCHOR_BYTES..]);
+            } else {
+                let extra = (self.anchor.len() + chunk.len()).saturating_sub(ANCHOR_BYTES);
+                self.anchor.drain(..extra);
+                self.anchor.extend_from_slice(&chunk);
+            }
+            self.offset += chunk.len() as u64;
+            self.ingest_bytes(&chunk);
+        }
+        Ok(())
     }
 
     pub fn ingest_chunk(&mut self, chunk: &str) {
-        let mut combined = String::with_capacity(self.rest.len() + chunk.len());
-        combined.push_str(&self.rest);
-        combined.push_str(chunk);
+        self.ingest_bytes(chunk.as_bytes());
+    }
 
-        let mut parts = combined.split('\n').peekable();
-        let mut remainder = String::new();
-        while let Some(part) = parts.next() {
-            if parts.peek().is_none() {
-                remainder = part.to_string();
-            } else {
-                let line = part.trim_end_matches('\r');
-                self.parse_line(line);
+    fn ingest_bytes(&mut self, chunk: &[u8]) {
+        for part in chunk.split_inclusive(|&byte| byte == b'\n') {
+            let complete = part.ends_with(b"\n");
+            if !self.discarding_line {
+                let content = part.strip_suffix(b"\n").unwrap_or(part);
+                if self.rest.len() + content.len() > MAX_LINE_BYTES {
+                    self.discarding_line = true;
+                    self.rest.clear();
+                } else {
+                    self.rest.extend_from_slice(content);
+                }
+            }
+            if complete {
+                if !self.discarding_line {
+                    let line = std::mem::take(&mut self.rest);
+                    self.parse_line(String::from_utf8_lossy(&line).trim_end_matches('\r'));
+                    self.rest = line;
+                    self.rest.clear();
+                }
+                self.discarding_line = false;
             }
         }
-        self.rest = remainder;
     }
 
     fn task_mut(&mut self, id: i64) -> &mut TaskInfo {
@@ -191,7 +222,9 @@ impl LogParser {
 
     pub fn parse_line(&mut self, line: &str) {
         if let Some(c) = RX.start.captures(line) {
-            let port: u16 = c[1].parse().unwrap_or(0);
+            let Ok(port @ 1..=u16::MAX) = c[1].parse::<u16>() else {
+                return;
+            };
             let started_at = RX
                 .time
                 .captures(line)
@@ -202,6 +235,15 @@ impl LogParser {
                 started_at,
                 ..Default::default()
             };
+            if self.loads.contains_key(&port) {
+                self.tasks.retain(|_, task| task.port != port);
+                self.task_order.retain(|key| self.tasks.contains_key(key));
+            } else if self.loads.len() >= MAX_LOADS
+                && let Some((&oldest, _)) =
+                    self.loads.iter().min_by_key(|(_, info)| info.started_at)
+            {
+                self.loads.remove(&oldest);
+            }
             self.loads.insert(port, info);
             self.current_port = Some(port);
             self.kv_kind.clear();
@@ -211,6 +253,12 @@ impl LogParser {
         let Some(port) = self.current_port else {
             return;
         };
+
+        // Bare llama.cpp messages don't identify their runner. With multiple local runners,
+        // or when the last startup doesn't match the lone running process, skip attribution.
+        if !self.observed_ports.is_empty() && self.observed_ports != [port] {
+            return;
+        }
 
         if let Some(c) = RX.new_prompt.captures(line) {
             if let (Ok(id), Ok(tok)) = (c[1].parse(), c[2].parse()) {
@@ -309,7 +357,7 @@ impl LogParser {
         if let Some(c) = RX.device.captures(line)
             && load.device.is_none()
         {
-            load.device = Some(format!("{} (算力 {})", &c[1], &c[2]));
+            load.device = Some(format!("{} (CUDA SM {})", &c[1], &c[2]));
             return;
         }
         if let Some(c) = RX.metal_device.captures(line)
@@ -405,6 +453,7 @@ fn add_mib(rec: &mut BTreeMap<String, f64>, dev: &str, mib: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn parses_full_load_and_task_lifecycle() {
@@ -439,6 +488,10 @@ task 7 | stop processing: n_tokens = 228, truncated = 1
         let load = p.get_load(49462).expect("load parsed");
         assert_eq!(load.layers_gpu, Some(38));
         assert_eq!(load.layers_total, Some(49));
+        assert_eq!(
+            load.device.as_deref(),
+            Some("NVIDIA GeForce RTX 2080 (CUDA SM 7.5)")
+        );
         assert_eq!(load.backends, vec!["CUDA 12", "CPU skylakex"]);
         assert_eq!(load.flash_attn.as_deref(), Some("enabled"));
         assert_eq!(load.load_seconds, Some(12.34));
@@ -453,5 +506,61 @@ task 7 | stop processing: n_tokens = 228, truncated = 1
         assert_eq!(task.pp_ms, Some(224.0));
         assert_eq!(task.tg_tokens, Some(100));
         assert_eq!(task.truncated, Some(true));
+    }
+
+    #[test]
+    fn bytes_split_mid_character_and_rotation_with_equal_or_larger_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.log");
+        let sample = "msg=\"starting llama-server\" args=\"--port 6000\"\nDevice 0: 显卡, compute capability 7.5\r\n";
+        let split = sample.find('显').unwrap() + 1;
+        let mut file = File::create(&path).unwrap();
+        file.write_all(&sample.as_bytes()[..split]).unwrap();
+        let mut parser = LogParser::default();
+        parser.poll_file(&path);
+        assert!(parser.ok);
+        assert!(parser.get_load(6000).unwrap().device.is_none());
+
+        file.write_all(&sample.as_bytes()[split..]).unwrap();
+        parser.poll_file(&path);
+        assert_eq!(
+            parser.get_load(6000).unwrap().device.as_deref(),
+            Some("显卡 (CUDA SM 7.5)")
+        );
+
+        drop(file);
+        let rotated = sample.replace("6000", "6001") + "llama-server started in 1.5 seconds\n";
+        std::fs::write(&path, rotated).unwrap();
+        parser.poll_file(&path);
+        assert_eq!(parser.current_port, Some(6001));
+        assert_eq!(parser.get_load(6001).unwrap().load_seconds, Some(1.5));
+        assert!(parser.get_load(6000).is_none());
+    }
+
+    #[test]
+    fn discards_overlong_lines_and_clears_reused_task_ids() {
+        let mut parser = LogParser::default();
+        let start = "msg=\"starting llama-server\" args=\"--port 6000\"\n";
+        parser.ingest_chunk(start);
+        parser.ingest_chunk(&"a".repeat(MAX_LINE_BYTES + 1));
+        parser.ingest_chunk("task 7 | cached n_tokens = 40\n");
+        assert!(parser.get_task(6000, 7).is_none());
+        parser.ingest_chunk("task 7 | cached n_tokens = 20\n");
+        assert_eq!(parser.get_task(6000, 7).unwrap().cached, Some(20));
+        parser.ingest_chunk(start);
+        assert!(parser.get_task(6000, 7).is_none());
+    }
+
+    #[test]
+    fn avoids_guessing_where_concurrent_runner_messages_came_from() {
+        let mut parser = LogParser::default();
+        parser.set_observed_ports([6000, 6001].into_iter());
+        parser.ingest_chunk(
+            "msg=\"starting llama-server\" args=\"--port 6001\"\ntask 7 | cached n_tokens = 40\n",
+        );
+        assert!(parser.get_task(6001, 7).is_none());
+        parser.set_observed_ports([6001, 6001].into_iter());
+        parser.ingest_chunk("task 7 | cached n_tokens = 30\n");
+        assert_eq!(parser.get_task(6001, 7).unwrap().cached, Some(30));
     }
 }

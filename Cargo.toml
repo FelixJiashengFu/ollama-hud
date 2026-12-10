@@ -2,7 +2,7 @@
 name = "ollama-hud"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 authors = ["Jiasheng Fu <felix.fu@mail.utoronto.ca>"]
 description = "Fighter-jet HUD telemetry engine, web cockpit, terminal HUD (TUI), flight recorder & benchmark CLI for local Ollama LLMs"
 license = "MIT"
@@ -28,6 +28,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.33"
+tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tracing = "0.1"
@@ -41,7 +42,6 @@ windows-sys = { version = "0.59", features = [
 ] }
 
 [dev-dependencies]
-tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
