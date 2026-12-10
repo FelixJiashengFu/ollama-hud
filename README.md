@@ -80,20 +80,17 @@ Use **Layout** to switch views and the language control to switch between Englis
 
 Open **Guides** in the Web toolbar for walkthroughs on connecting, reading latency and throughput, running repeatable benchmarks, diagnosing context and KV-cache pressure, interpreting thinking and tool use, exporting recordings, and setting up phone access or Prometheus. Interface terminology follows the selected language. Model tags, API field names, units and raw diagnostics retain their source spelling.
 
-<details>
-<summary>See how the other three views lay out the same recording</summary>
+### Panel screenshots
 
-| Operations · Simplified Chinese | Bench Lab · English |
+| Cockpit · English | Operations · Simplified Chinese |
 | --- | --- |
-| ![Light Operations view with the telemetry trends and flight record side by side](docs/views/operations.webp) | ![Warm Bench Lab view with the recorded test result next to trends and the flight log](docs/views/bench.webp) |
+| ![Cockpit · English](docs/views/cockpit.webp) | ![Operations · Simplified Chinese](docs/views/operations.webp) |
 
-**Compact · Simplified Chinese**
-
-![Dark Compact view with GPU, CPU and model details in one row and a condensed flight display below](docs/views/compact.webp)
+| Bench Lab · English | Compact · Simplified Chinese |
+| --- | --- |
+| ![Bench Lab · English](docs/views/bench.webp) | ![Compact · Simplified Chinese](docs/views/compact.webp) |
 
 The screenshots show different instants during playback of the bundled file. [Open the replay demo](https://felixjiashengfu.github.io/ollama-hud/)
-
-</details>
 
 ## Practical workflows
 

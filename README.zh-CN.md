@@ -80,20 +80,17 @@ ollama run qwen3:4b
 
 点击网页工具栏上的 **使用指南**，查看连接 Ollama、理解延迟和吞吐量、重复基准测试、诊断上下文与 KV 缓存压力、理解思考与工具调用、导出录制以及设置手机访问和 Prometheus 的步骤。界面术语会随语言切换。模型标签、API 字段名、计量单位和原始诊断文本保留来源中的写法。
 
-<details>
-<summary>查看另外三种视图如何呈现同一段录制</summary>
+### 面板截图
 
-| 运行总览 · 简体中文 | 基准实验室 · 英文 |
+| 驾驶舱 · 英文 | 运行总览 · 简体中文 |
 | --- | --- |
-| ![浅色运行总览将遥测趋势与飞行记录并排展示](docs/views/operations.webp) | ![暖色基准实验室将录制中的试飞指标与遥测趋势、飞行记录并列](docs/views/bench.webp) |
+| ![驾驶舱 · 英文](docs/views/cockpit.webp) | ![运行总览 · 简体中文](docs/views/operations.webp) |
 
-**紧凑模式 · 简体中文**
-
-![深色紧凑模式把 GPU、CPU 和模型详情放在同一行，下方为紧凑的飞行仪表](docs/views/compact.webp)
+| 基准实验室 · 英文 | 紧凑模式 · 简体中文 |
+| --- | --- |
+| ![基准实验室 · 英文](docs/views/bench.webp) | ![紧凑模式 · 简体中文](docs/views/compact.webp) |
 
 截图取自内置遥测回放的不同瞬间。[打开网页回放演示](https://felixjiashengfu.github.io/ollama-hud/)
-
-</details>
 
 ## 实用操作
 
