@@ -237,3 +237,135 @@ cancel task, id_task = 1
     let task = p.get_task(51234, 1).unwrap();
     assert_eq!(task.cancelled, Some(true));
 }
+
+#[tokio::test]
+async fn shared_replay_controls_validate_and_publish_consistent_frames() {
+    let state = AppState::new(
+        String::new(),
+        "server.log".into(),
+        false,
+        String::new(),
+        String::new(),
+        true,
+        FlightStore::in_memory(),
+    );
+    let app = build_router(state.clone());
+    let command = |body: &'static str| {
+        Request::builder()
+            .uri("/api/replay")
+            .method(Method::POST)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let resp = app
+        .clone()
+        .oneshot(command(r#"{"paused":true}"#))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let rec =
+        LoadedRecording::from_file(&Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/demo.json"))
+            .unwrap();
+    let frames = rec.frames.len();
+    spawn_replay_driver(state.clone(), rec, 1.0, 60_000);
+    let trace = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/replay")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let points: Vec<(i64, f64)> = serde_json::from_slice(
+        &axum::body::to_bytes(trace.into_body(), 1024 * 128)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(points.len(), frames);
+    assert!(points.iter().any(|(_, rate)| *rate > 20.0));
+    for body in [
+        r#"{}"#,
+        r#"{"speed":0}"#,
+        r#"{"speed":17}"#,
+        r#"{"positionMs":-1}"#,
+        r#"{"positionMs":60000}"#,
+    ] {
+        let response = app.clone().oneshot(command(body)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let mut rx = state.tx.subscribe();
+    let resp = app
+        .clone()
+        .oneshot(command(r#"{"positionMs":18000,"speed":2,"paused":true}"#))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot: Snapshot = serde_json::from_str(&raw).unwrap();
+    let clock = snapshot.engine.unwrap().playback.unwrap();
+    assert_eq!(clock.position_ms, 18000);
+    assert_eq!(clock.speed, 2.0);
+    assert!(clock.paused);
+    let resp = app.oneshot(command(r#"{"positionMs":0}"#)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let current = state.build_snapshot();
+    assert!(current.t < snapshot.t);
+    assert!(
+        state
+            .inner
+            .read()
+            .unwrap()
+            .history
+            .iter()
+            .all(|h| h.t <= current.t)
+    );
+}
+
+#[tokio::test]
+async fn export_is_bounded_and_does_not_consume_the_active_recording() {
+    let state = AppState::new(
+        String::new(),
+        "server.log".into(),
+        false,
+        String::new(),
+        String::new(),
+        false,
+        FlightStore::in_memory(),
+    );
+    let app = build_router(state.clone());
+    let export = || {
+        Request::builder()
+            .uri("/api/record/export")
+            .body(Body::empty())
+            .unwrap()
+    };
+    {
+        let mut inner = state.inner.write().unwrap();
+        inner.recorder.start(100);
+        inner.recorder.push(Snapshot {
+            t: 200,
+            ..Default::default()
+        });
+    }
+    let occupied = state.export_slots.clone().try_acquire_owned().unwrap();
+    let response = app.clone().oneshot(export()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    drop(occupied);
+    let response = app.oneshot(export()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bundle: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 1024 * 128)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bundle["frames"][0]["t"], 200);
+    assert!(state.inner.read().unwrap().recorder.is_active());
+}

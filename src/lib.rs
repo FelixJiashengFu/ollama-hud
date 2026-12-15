@@ -5,6 +5,7 @@ pub mod energy;
 pub mod log_parser;
 pub mod metrics;
 pub mod models;
+pub mod playback;
 pub mod recorder;
 pub mod server;
 pub mod state;

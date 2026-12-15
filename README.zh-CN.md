@@ -80,6 +80,14 @@ ollama run qwen3:4b
 
 点击网页工具栏上的 **使用指南**，查看连接 Ollama、理解延迟和吞吐量、重复基准测试、诊断上下文与 KV 缓存压力、理解思考与工具调用、导出录制以及设置手机访问和 Prometheus 的步骤。界面术语会随语言切换。模型标签、API 字段名、计量单位和原始诊断文本保留来源中的写法。
 
+### 定位峰值与对比测试
+
+* **逐段回放**。Windows 可双击 `Start-Replay.cmd`，其他平台运行 `ollama-hud serve --open --replay demo/demo.json`。时间轴显示采样解码速度。点击 **峰值** 会暂停在采样速度最高的一帧，进程内部的瞬时峰值可能更高。拖动时间轴可定位并暂停。选中滑块后，方向键每次移动 1 秒，按住 Shift 则移动 5 秒。菜单支持 0.25× 至 4× 倍速。
+* **查看同一时刻的读数**。在遥测趋势图上悬停、轻点或按方向键，查看当时的 CPU、GPU、内存、功耗和温度。按 Esc 隐藏游标。主仪表按当前帧显示，飞行记录和对比下拉框保留整段录制的数据。
+* **对比试飞**。保存两次试飞后，在试飞面板中选择 A 和 B。当 A 大于零时，变化率为 `100 × (B − A) / A`。CPU 或 GPU 能耗通道缺失或不一致时，界面不计算能耗差值。分析前请核对工作负载、参数和硬件。
+
+静态演示的播放进度只影响当前网页。Rust 回放服务的所有已授权观看者共享进度、暂停状态和倍速。终端的暂停键仍然只冻结当前屏幕。
+
 ### 面板截图
 
 | 驾驶舱 · 英文 | 运行总览 · 简体中文 |
@@ -90,7 +98,7 @@ ollama run qwen3:4b
 | --- | --- |
 | ![基准实验室 · 英文](docs/views/bench.webp) | ![紧凑模式 · 简体中文](docs/views/compact.webp) |
 
-截图取自内置遥测回放的不同瞬间。[打开网页回放演示](https://felixjiashengfu.github.io/ollama-hud/)
+四张截图均取自内置录制中采样解码速度最高的一帧。[打开网页回放演示](https://felixjiashengfu.github.io/ollama-hud/)
 
 ## 实用操作
 
@@ -204,13 +212,15 @@ flowchart LR
 | --- | --- | --- |
 | GET | `/api/health` | 引擎版本、平台、运行时间、录制状态和 Ollama 连通性。 |
 | GET | `/api/snapshot` | 当前遥测的 JSON 快照。 |
-| GET | `/api/stream` | 先发送初始快照，随后推送服务端事件（SSE）。默认间隔为 250 ms。 |
+| GET | `/api/stream` | 先发送初始快照，随后推送服务端事件（SSE）。实时模式默认间隔为 250 ms。回放模式会跳过重复帧，并推送控制状态变化。 |
+| GET | `/api/replay` | 返回由 `[相对毫秒数, 解码速度]` 组成的曲线。当前时钟可从快照的 `engine.playback` 读取。 |
+| POST | `/api/replay` | JSON 可指定 `paused`、`positionMs`（从 0 到总时长之前）或 `speed`（0.125–16）。实时模式下两个回放接口均返回 409。 |
 | GET | `/api/history` | 最多 600 个历史点，实时模式下约每秒一个。 |
 | GET | `/api/flights`、`/api/stats` | 试飞记录及按模型汇总的数据。 |
 | POST、DELETE | `/api/flights` | 写入记录或清空记录库。 |
 | GET | `/api/lan` | 局域网配对信息，本机环回访问可获取配对地址和二维码。 |
 | POST | `/api/record/start`、`/api/record/stop` | 启动或停止录制。 |
-| GET | `/api/record/status`、`/api/record/export` | 查询录制进度或导出 JSON。 |
+| GET | `/api/record/status`、`/api/record/export` | 查询录制进度或导出 JSON。已有导出任务时，并发导出请求返回 429。 |
 | GET | `/metrics` | Prometheus 文本格式指标。 |
 | GET、POST | `/ollama/api/tags`、`/ollama/api/ps`、`/ollama/api/generate` | 实时模式下向 Ollama 转发模型列表和生成请求。模型列表与驻留查询使用 GET，生成使用 POST。 |
 

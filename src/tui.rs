@@ -305,6 +305,7 @@ fn tui_loop(
     };
     let mut snap = Snapshot::default();
     let mut last_sample = None;
+    let mut last_epoch = None;
 
     loop {
         let candidate = match source {
@@ -321,6 +322,15 @@ fn tui_loop(
             }
         };
         if let Some(candidate) = candidate {
+            let epoch = candidate
+                .engine
+                .as_ref()
+                .and_then(|e| e.playback.map(|p| p.epoch));
+            if last_epoch != epoch || candidate.t < snap.t {
+                screen.spark.clear();
+                last_sample = None;
+                last_epoch = epoch;
+            }
             if let Some(point) = &candidate.hist
                 && last_sample != Some(point.t)
             {

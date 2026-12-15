@@ -144,23 +144,23 @@ td.bad { color: var(--red); } td.warn { color: var(--amber); } td.ok { color: va
 :root {
   --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace;
   color-scheme: dark;
-  --bg: #080e0d;
-  --surface: #101916;
-  --surface-raised: #15211c;
-  --input: #0b1410;
-  --line: #263b32;
-  --line-strong: #3b594a;
-  --hud: #80f5b2;
+  --bg: #070f12;
+  --surface: #101c20;
+  --surface-raised: #17282c;
+  --input: #0a161a;
+  --line: #263a3e;
+  --line-strong: #38565d;
+  --hud: #73f5bc;
   --hud-dim: #52ab7c;
   --glow: rgba(98, 230, 155, .32);
-  --cyan: #7fd4fb;
+  --cyan: #81d8ff;
   --amber: #ffc274;
   --red: #ff8c8c;
   --magenta: #eda4de;
   --text: #e3f0e9;
-  --muted: #a0b6ab;
+  --muted: #a3b9bb;
   --faint: #829e90;
-  --canvas: #0a1511;
+  --canvas: #081315;
   --sans: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
 }
 [hidden] { display: none !important; }
@@ -224,7 +224,6 @@ a { color: var(--hud); }
 }
 .summary #sum-tps, .summary #cs-model { color: var(--hud); }
 .summary small { color: var(--muted); display: block; font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
-.status-line { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; min-height: 27px; margin-bottom: 10px; }
 #action-status { color: var(--muted); }
 #action-status.bad { color: var(--red); }
 .alerts { color: var(--muted); margin-bottom: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
@@ -272,7 +271,13 @@ a { color: var(--hud); }
   background: radial-gradient(ellipse at 50% 48%, transparent, var(--canvas) 85%);
 }
 canvas.dials { height: 99px; }
-#radar { min-height: 260px; }
+#radar { min-height: 260px; cursor: crosshair; }
+#sample-cursor { position: absolute; border-left: 1px dashed var(--text); pointer-events: none; }
+#sample-tip {
+  position: absolute; z-index: 1; pointer-events: none; white-space: pre;
+  font: 12px/1.7 var(--mono); border: 1px solid var(--line-strong); border-radius: 5px;
+  background: var(--surface-raised); padding: 6px 10px; box-shadow: 0 4px 12px #0003;
+}
 .tf { gap: 8px; }
 .tf select, .tf input[type=number], .tf textarea, #tf-out, .log-filter input, .log-filter select {
   background: var(--input); border: 1px solid var(--line-strong); color: var(--text); border-radius: 4px;
@@ -405,6 +410,112 @@ dialog::backdrop { background: #03090dc0; }
   .guide-layout { grid-template-columns: 1fr; }
   .guide-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); border-inline-end: 0; border-bottom: 1px solid var(--line); }
 }
+#compare { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+#compare h3 { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 7px; font: 600 13px var(--sans); }
+#compare small { font: 11px/1.4 var(--sans); color: var(--muted); }
+.run-select { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; }
+.run-select label { min-width: 0; font: bold 13px var(--mono); color: var(--cyan); }
+.run-select label:last-child { color: var(--hud); }
+.run-select select { width: calc(100% - 24px); color: var(--text); font: 12px var(--mono); }
+#comparison { display: grid; grid-template-columns: 1.5fr auto auto 1fr minmax(7ch,auto); gap: 5px 12px; align-items: center; margin-block: 10px; font: 12px var(--mono); }
+#comparison div { font-family: var(--sans); color: var(--muted); }
+#comparison b, #comparison span { text-align: right; }
+#comparison .pair i { display: block; background: var(--cyan); height: 3px; }
+#comparison .pair i + i { background: var(--hud); margin-top: 3px; }
+@media (max-width: 1300px) {
+  #comparison { gap: 5px 7px; grid-template-columns: 1fr auto auto auto; }
+  #comparison .pair { display: none; }
+}
+@media (max-width: 720px) {
+  .stats { grid-template-columns: 1fr 1fr; }
+  .run-select { grid-template-columns: 1fr auto; gap: 5px; }
+  #swap-runs { grid-column: 2; grid-row: 1 / 3; }
+  #comparison { font-size: 11px; }
+}
+/* The playback trace shares its scale with a keyboard-accessible range. */
+.site-head-inner { min-height: 58px; }
+.workspace { padding-top: 10px; }
+.workspace-intro { align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 6px 14px; }
+.actions:not(:has(button:not([hidden]))), #action-status:empty { display: none; }
+#action-status:not(:empty) { display: block; margin-block: 6px; }
+#clk { margin-inline-start: auto; }
+.alerts { margin: 0; border: 0; background: transparent; }
+.alerts summary { padding: 4px 0; }
+.alerts[open] { flex: 1 0 100%; order: 5; }
+.alerts[open] summary { margin-bottom: 6px; }
+.alerts-content { padding: 0; }
+#alert-count { color: var(--amber); }
+#alert-count[data-severity="2"] { color: var(--red); }
+.summary { margin: 0 0 12px; overflow: hidden; }
+.summary > * { position: relative; min-height: 88px; padding: 10px 14px; }
+.summary b { font-size: clamp(17px, 1.65vw, 24px); }
+.summary small { font-size: 12px; }
+.summary .meter { display: block; position: absolute; height: 3px; left: 0; bottom: 0; width: var(--usage, 0); background: var(--cyan); }
+.summary .meter[data-level="1"] { background: var(--amber); }
+.summary .meter[data-level="2"] { background: var(--red); }
+.summary #pwr-total { color: var(--magenta); }
+.player {
+  display: flex; gap: 12px; align-items: center; margin-bottom: 12px; padding: 8px 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+  font: 13px var(--mono); font-variant-numeric: tabular-nums;
+}
+.player .control { min-height: 34px; }
+.player svg { fill: currentColor; stroke: none; }
+#play-toggle { background: var(--hud); color: var(--bg); border: none; }
+#play-toggle:hover { filter: brightness(1.12); }
+#play-toggle[data-paused="true"] .pause, #play-toggle[data-paused="false"] .play { display: none; }
+#play-time { min-width: 4ch; color: var(--hud); text-align: right; }
+#play-length { color: var(--muted); }
+#play-peak { gap: 6px; color: var(--hud); }
+#play-peak svg { stroke: currentColor; fill: none; }
+#play-peak span { font-family: var(--sans); }
+#play-peak b { font-weight: 600; }
+.track {
+  position: relative; flex: 1; min-width: 72px; height: 40px;
+  background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 5%);
+}
+.track svg { position: absolute; inset: 2px 7px 4px; width: calc(100% - 14px); height: calc(100% - 6px); color: var(--hud); overflow: visible; }
+.track::after { content: ""; position: absolute; bottom: 3px; left: 7px; right: 7px; height: 2px; background: linear-gradient(to right, var(--hud) var(--played), var(--line-strong) var(--played)); pointer-events: none; }
+#play-seek { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; appearance: none; background: none; z-index: 1; }
+#play-seek::-webkit-slider-thumb { appearance: none; width: 14px; height: 40px; background: var(--hud); clip-path: polygon(0 0,100% 0,58% 19%,58% 100%,42% 100%,42% 19%); }
+#play-seek::-moz-range-thumb { width: 14px; height: 40px; border: 0; border-radius: 0; background: var(--hud); clip-path: polygon(0 0,100% 0,58% 19%,58% 100%,42% 100%,42% 19%); }
+#play-seek::-moz-range-track { background: transparent; }
+.player:has(:disabled) { opacity: .85; }
+@media (max-width: 720px) {
+  .brand-icon { height: 30px; width: 30px; }
+  .brand { gap: 8px; }
+  .brand b { font-size: 16px; }
+  .brand small { display: none; }
+  .site-head-inner { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .toolbar { display: contents; }
+  .select-field:first-child { grid-row: 2; grid-column: 1; }
+  .select-field:nth-child(2) { grid-row: 2; grid-column: 2; justify-self: end; }
+  .toolbar a { position: absolute; right: 12px; top: 10px; }
+  #guide-btn { grid-area: 1 / 2; margin-right: 44px; }
+  .toolbar .control { min-height: 34px; padding-inline: 7px; font-size: 12px; }
+  .workspace-intro { flex-direction: row; font-size: 12px; justify-content: space-between; }
+  .actions { order: 4; }
+  #clk { display: none; }
+  .summary > * { min-height: 70px; padding: 7px 10px; }
+  .summary small { font-size: 11px; }
+  .summary > :first-child { min-height: 0; }
+  .summary > :first-child dt { float: left; margin: 4px 10px 0 0; }
+  .summary > :first-child small { clear: both; }
+  .player { display: grid; grid-template-columns: auto 1fr auto auto; gap: 4px 8px; padding: 6px 9px; }
+  .track { grid-area: 1 / 1 / 2 / -1; }
+  #play-time { text-align: left; }
+  #play-length { display: none; }
+  #play-peak { padding: 4px 6px; }
+  #play-peak svg { display: none; }
+  #play-speed { padding: 4px; }
+}
+@media (max-width: 395px) {
+  #play-peak span { font-size: 11px; }
+  .select-field:first-child span { position: absolute; clip-path: inset(50%); }
+}
+
+
+@media (max-width: 350px) { #play-peak span { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
 }
@@ -442,35 +553,55 @@ dialog::backdrop { background: #03090dc0; }
 </header>
 <main class="workspace">
   <div class="workspace-intro">
-    <div><h1 id="workspace-title">Flight deck</h1><p id="workspace-description">Monitor local model activity, hardware load, and context as requests run.</p></div>
+    <div class="sr-only"><h1 id="workspace-title">Flight deck</h1><p id="workspace-description">Monitor local model activity, hardware load, and context as requests run.</p></div>
+    <span id="link" class="link-state" role="status" data-text="waiting">Waiting for telemetry…</span>
+    <time id="clk">--:--:--</time>
+    <details class="alerts" id="alerts">
+      <summary><span data-text="alerts">Telemetry alerts</span> <span id="alert-count"></span></summary>
+      <div class="alerts-content">
+        <div class="ann" id="ann"></div>
+        <div class="masters">
+          <button class="master caution" id="mc" data-text="ackCaution" data-title="ackCautionTip">Acknowledge cautions</button>
+          <button class="master warn" id="mw" data-text="ackWarning" data-title="ackWarningTip">Acknowledge warnings</button>
+        </div>
+      </div>
+    </details>
     <div class="actions">
       <button class="control rec-btn" id="rec-btn" data-title="recordTip" hidden><span id="rec-label" data-text="record">Record</span><small id="rec-sub"></small></button>
       <button class="control" id="rec-download" data-text="downloadRecording" hidden>Download recording</button>
       <button class="control" id="phone-btn" data-title="phoneTip" data-text="phone" hidden>Phone access</button>
     </div>
   </div>
+  <span id="action-status" role="status"></span>
   <dl class="summary">
     <div><dt data-text="currentModel">Current model</dt><dd><b id="cs-model">—</b><small id="cs-sub" data-text="waiting">Waiting for telemetry…</small></dd></div>
     <div><dt data-text="decodeRate">Decode throughput</dt><dd><b id="sum-tps">—</b><small id="sum-phase">—</small></dd></div>
-    <div><dt data-text="gpuMemory">GPU memory</dt><dd><b id="sum-vram">—</b><small id="sum-gpu">—</small></dd></div>
-    <div><dt data-text="systemMemory">System memory</dt><dd><b id="sum-ram">—</b><small id="sum-cpu">—</small></dd></div>
+    <div><dt data-text="gpuMemory">GPU memory</dt><dd><b id="sum-vram">—</b><small id="sum-gpu">—</small><i aria-hidden="true" class="meter" id="meter-gpu"></i></dd></div>
+    <div><dt data-text="systemMemory">System memory</dt><dd><b id="sum-ram">—</b><small id="sum-cpu">—</small><i aria-hidden="true" class="meter" id="meter-cpu"></i></dd></div>
     <div data-title="powerTip"><dt data-text="powerReadings">Measured power</dt><dd><b id="pwr-total">—</b><small id="pwr-split">CPU — · GPU —</small></dd></div>
   </dl>
-  <div class="status-line">
-    <span id="link" class="link-state" role="status" data-text="waiting">Waiting for telemetry…</span>
-    <span id="action-status" role="status"></span>
-    <time id="clk">--:--:--</time>
-  </div>
-  <details class="alerts" id="alerts">
-    <summary><span data-text="alerts">Telemetry alerts</span> <span id="alert-count"></span></summary>
-    <div class="alerts-content">
-      <div class="ann" id="ann"></div>
-      <div class="masters">
-        <button class="master caution" id="mc" data-text="ackCaution" data-title="ackCautionTip">Acknowledge cautions</button>
-        <button class="master warn" id="mw" data-text="ackWarning" data-title="ackWarningTip">Acknowledge warnings</button>
-      </div>
+  <section class="player" id="player" data-label="playback" hidden>
+    <button class="control control-icon" id="play-toggle" data-paused="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M6 3v18l15-9z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+    </button>
+    <span id="play-time">0:00</span>
+    <div class="track" data-title="seekTip">
+      <svg viewBox="0 0 1000 36" preserveAspectRatio="none" aria-hidden="true">
+        <path id="trace-area" fill-opacity=".19"/><path id="trace-line" fill="none" stroke="currentColor" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <input id="play-seek" type="range" min="0" max="1" step="1" value="0" data-label="seek">
     </div>
-  </details>
+    <span id="play-length">0:00</span>
+    <select class="control" id="play-speed" data-label="speed">
+      <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option>
+      <option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option>
+    </select>
+    <button class="control" id="play-peak" data-title="peakTip" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17h4l4-12 5 14 3-8 2 6h2"/></svg>
+      <span data-text="peak">Peak</span><b></b>
+    </button>
+  </section>
+
   <div class="panel-grid" id="panels">
   <section class="mfd" data-panel="gpu" aria-labelledby="gpu-heading">
     <div class="mfd-h"><h2 id="gpu-heading" data-text="gpuPanel">Graphics processor</h2><i id="gpu-name"></i><span class="osb" id="gpu-sel" hidden></span></div>
@@ -500,7 +631,10 @@ dialog::backdrop { background: #03090dc0; }
     <div class="mfd-h"><h2 id="radar-heading" data-text="radarPanel">Telemetry trends</h2>
       <span class="osb" id="radar-osb"><button data-w="60" aria-pressed="false" data-text="oneMin">1 min</button><button data-w="300" aria-pressed="true" class="on" data-text="fiveMin">5 min</button><button data-w="600" aria-pressed="false" data-text="tenMin">10 min</button></span>
     </div>
-    <canvas id="radar" role="img" data-label="trendChart"></canvas>
+    <canvas id="radar" role="img" tabindex="0" data-label="trendChart" aria-describedby="sample-help"></canvas>
+    <span class="sr-only" id="sample-help" data-text="inspectHelp"></span>
+    <span id="sample-cursor" aria-hidden="true" hidden></span>
+    <output id="sample-tip" hidden></output>
   </section>
   <section class="mfd" data-panel="bench" aria-labelledby="bench-heading">
     <div class="mfd-h"><h2 id="bench-heading" data-text="benchmarkPanel">Test Flight</h2></div>
@@ -536,6 +670,16 @@ dialog::backdrop { background: #03090dc0; }
         <div class="stat"><small data-text="energy">Measured energy</small><b id="st-energy">&mdash;</b></div>
         <div class="stat"><small data-text="efficiency">Efficiency (tok/J)</small><b id="st-eff">&mdash;</b></div>
       </div>
+      <section id="compare" hidden>
+        <h3><span data-text="compareRuns">Compare benchmarks</span><small data-text="delta">B relative to A</small></h3>
+        <div class="run-select">
+          <label>A <select id="run-a" data-label="runA"></select></label>
+          <button class="btn" id="swap-runs" data-title="swap" data-label="swap">⇄</button>
+          <label>B <select id="run-b" data-label="runB"></select></label>
+        </div>
+        <div id="comparison"></div>
+        <small id="compare-note"></small>
+      </section>
     </div>
   </section>
   <section class="mfd" data-panel="log" aria-labelledby="log-heading">
@@ -567,6 +711,18 @@ dialog::backdrop { background: #03090dc0; }
 'use strict';
 const $ = (s) => document.querySelector(s);
 const STRINGS = {
+  inspectHelp: ['Hover, tap or use the arrow keys to inspect a sample. Escape clears the cursor.', '悬停、轻点或按左右方向键查看采样值。按 Esc 隐藏。'],
+  compareRuns: ['Compare benchmarks', '对比试飞记录'],
+  delta: ['B relative to A', 'B 相对 A 的变化'],
+  runA: ['Baseline A', '基准记录 A'],
+  runB: ['Comparison B', '对比记录 B'],
+  swap: ['Swap A and B', '交换 A 和 B'],
+  playback: ['Recording playback', '录制回放'],
+  seek: ['Playback position', '回放位置'],
+  speed: ['Playback speed', '回放速度'],
+  seekTip: ['Decode rate over time. Seek to pause. Arrow keys move 1 second, Shift + arrows move 5.', '解码速度随时间的变化。拖动后暂停，方向键移动 1 秒，Shift 加方向键移动 5 秒。'],
+  peak: ['Peak', '峰值'],
+  peakTip: ['Pause at the highest sampled decode rate', '跳到解码速度最高的采样帧并暂停'],
   downloadRecording: ["Download recording", "下载录制文件"],
   levelLow: ['Low', '低'],
   levelMedium: ['Medium', '中'],
@@ -741,6 +897,7 @@ function setLayout(value) {
     C[key] = style.getPropertyValue('--' + css).trim();
   }
   renderLayoutDescription();
+  invalidateAll();
 }
 
 function applyLanguage(value) {
@@ -756,6 +913,7 @@ function applyLanguage(value) {
     });
   }
   renderLayoutDescription();
+  showPlayer();
   renderAlerts();
   renderStatus();
   renderActionStatus();
@@ -817,7 +975,12 @@ const fJ = (j) => j == null || !isFinite(j) ? '—' : j >= 1000 ? (j / 1000).toF
 const fEff = (v) => v == null || !isFinite(v) ? '—' : v >= 1 ? v.toFixed(2) : v.toFixed(3);
 const fW = (w) => w == null || !isFinite(w) ? '—' : w.toFixed(w >= 100 ? 0 : 1) + ' W';
 const fClock = (s) => !Number.isFinite(s) || s < 0 ? '—' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const fTime = (t) => t == null || !Number.isFinite(new Date(t).valueOf()) ? '—' : new Date(t).toLocaleTimeString(locale(), { hourCycle: 'h23' });
+const clocks = new Map();
+function fTime(t) {
+  if (t == null || !Number.isFinite(new Date(t).valueOf())) return '—';
+  if (!clocks.has(lang)) clocks.set(lang, new Intl.DateTimeFormat(locale(), {hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'}));
+  return clocks.get(lang).format(t);
+}
 const parseTime = (s) => s ? Date.parse(String(s).replace(/(\.\d{3})\d+/, '$1')) : NaN;
 const lvlOf = (v, amber, red) => v == null ? 0 : v >= red ? 2 : v >= amber ? 1 : 0;
 const normPath = (p) => (p || '').toLowerCase().replace(/\//g, '\\');
@@ -883,12 +1046,21 @@ function startLive() {
     try {
       const s = JSON.parse(data);
       if (!s.link) return;
+      const reconnect = streamLost;
       streamLost = false;
+      if (reconnect && s.engine?.kind === 'rust' && (MODE === 'replay') !== !!s.engine.replay) {
+        es.close();
+        location.reload();
+        return;
+      }
       if (s.engine?.replay && MODE !== 'replay') { MODE = 'replay'; renderMode(); }
-      onSnap(s);
+      if (MODE === 'replay' && !liveReady) flights = [];
+      if (reconnect && MODE === 'live') refreshHistory();
+      if (reconnect && MODE === 'replay') liveReady = false;
+      const jumped = s.engine?.playback ? followReplay(s.engine.playback, reconnect) : false;
+      onSnap(s, jumped);
       if (MODE === 'replay' && !liveReady) {
         liveReady = true;
-        flights = [];
         if (s.engine?.kind === 'rust') syncFlights();
       }
       if (MODE === 'live' && !liveReady) {
@@ -899,14 +1071,14 @@ function startLive() {
           syncFlights();
         }
       }
-      if (MODE === 'live' && s.link.ok && (!modelsLoaded || !previousLink) && !modelsLoading) loadModelList();
-      if (!s.link.ok) renderModelPlaceholder();
+      if (!document.hidden && MODE === 'live' && s.link.ok && (!modelsLoaded || !previousLink) && !modelsLoading && (!previousLink || performance.now() >= retryModelsAt)) loadModelList();
+      if (!s.link.ok && MODE === 'live' && !document.hidden) renderModelPlaceholder();
       previousLink = s.link.ok;
     } catch (error) {
       console.error(error);
     }
   };
-  es.onerror = () => { streamLost = true; renderLink(); renderModelControls(); };
+  es.onerror = () => { streamLost = true; showPlayer(); renderLink(); renderModelControls(); };
 }
 
 async function syncFlights() {
@@ -917,7 +1089,7 @@ async function syncFlights() {
     const merged = new Map(flights.map((f) => [key(f), f]));
     for (const f of list) merged.set(key(f), f);
     flights = [...merged.values()].sort((a, b) => b.start - a.start).slice(0, 120);
-    if (MODE === 'replay') setStats(flights[0] ?? {});
+    if (MODE === 'replay' && snap) onSnap(snap, true);
     logKey = null;
     updateLog();
   } catch { /* Browser records remain available offline. */ }
@@ -964,6 +1136,179 @@ function renderLink(d = D) {
   el.classList.toggle('bad', state === 'error');
 }
 
+// The static demo has its own clock. Rust sends the shared clock over SSE.
+// Interpolate only the playhead; all readings use recorded frame timestamps.
+const seek = $('#play-seek'), speedSelect = $('#play-speed'), togglePlay = $('#play-toggle');
+let playback = null, anchor = 0, demo = null, peakMs = 0, scrubbing = false, sending = false;
+let playTimer, historyRequest, pendingControl;
+
+function setTrace(points, duration) {
+  const peak = points.reduce((best, p) => p[1] > best[1] ? p : best, [0, 0]);
+  peakMs = peak[0];
+  $('#play-peak').hidden = peak[1] <= 0;
+  $('#play-peak b').textContent = peak[1].toFixed(2) + ' tok/s';
+  showPlayer();
+  // Preserve brief spikes on long recordings, with a bounded SVG path.
+  const bins = new Map();
+  for (const [ms, rate] of points) {
+    const x = Math.round(ms / duration * 1000);
+    bins.set(x, Math.max(bins.get(x) || 0, rate));
+  }
+  let line = 'M0 36';
+  for (const [x, rate] of bins) line += 'H' + x + 'V' + (36 - rate / (peak[1] || 1) * 33).toFixed(1);
+  $('#trace-line').setAttribute('d', line + 'H1000');
+  $('#trace-area').setAttribute('d', line + 'H1000V36Z');
+}
+
+function paintPosition(ms) {
+  seek.value = Math.floor(ms);
+  seek.parentElement.style.setProperty('--played', (100 * ms / playback.durationMs).toFixed(3) + '%');
+  const value = fClock(ms / 1000);
+  if ($('#play-time').textContent !== value) $('#play-time').textContent = value;
+  seek.setAttribute('aria-valuetext', value + ' / ' + $('#play-length').textContent);
+}
+
+function showPlayer() {
+  if (!playback) return;
+  $('#play-peak').setAttribute('aria-label', label('peakTip') + ' ' + $('#play-peak b').textContent);
+  $('#player').hidden = false;
+  const { paused, durationMs, speed } = playback;
+  const action = paused ? tr('Play', '播放') : tr('Pause', '暂停');
+  togglePlay.title = action;
+  togglePlay.setAttribute('aria-label', action);
+  togglePlay.dataset.paused = paused;
+  seek.max = durationMs - 1;
+  $('#play-length').textContent = fClock(durationMs / 1000);
+  if (![...speedSelect.options].some(o => +o.value === speed)) {
+    speedSelect.add(new Option(speed + '×', speed));
+  }
+  speedSelect.value = speed;
+  for (const el of [togglePlay, seek, speedSelect, $('#play-peak')]) el.disabled = streamLost;
+}
+
+function positionNow() {
+  return playback.positionMs + (playback.paused ? 0 : (performance.now() - anchor) * playback.speed);
+}
+
+function tickPlayer() {
+  clearTimeout(playTimer);
+  if (document.hidden || !playback || streamLost) return;
+  const raw = positionNow();
+  const ms = Math.min(playback.durationMs - 1, raw);
+  if (demo) {
+    if (raw >= playback.durationMs) {
+      playback.positionMs = raw % playback.durationMs;
+      anchor = performance.now();
+      playback.epoch++;
+      return tickPlayer();
+    }
+    const { frames, offset, history } = demo;
+    let lo = 0, hi = frames.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (frames[mid].t - frames[0].t <= ms) lo = mid + 1;
+      else hi = mid;
+    }
+    const i = Math.max(0, lo - 1);
+    const jumped = demo.epoch !== playback.epoch;
+    if (jumped || demo.frame !== i) {
+      const frame = shiftSnap(frames[i], offset);
+      const end = history.findLastIndex(p => p.t <= frame.t) + 1;
+      hist = history.slice(Math.max(0, end - 600), end);
+      demo.frame = i;
+      demo.epoch = playback.epoch;
+      onSnap(frame, jumped);
+    }
+  }
+  if (!scrubbing) paintPosition(ms);
+  if (!playback.paused) playTimer = setTimeout(tickPlayer, reducedMotion.matches ? 200 : 100);
+}
+
+function followReplay(status, reconnect) {
+  const jumped = reconnect || !playback || status.epoch !== playback.epoch;
+  const missed = playback && status.frame > playback.frame + 1;
+  if (!playback || reconnect) {
+    fetchJson('/api/replay', { cache: 'no-store' }).then(points => setTrace(points, status.durationMs)).catch(() => {});
+  }
+  if (jumped || missed) {
+    if (jumped) hist = [];
+    refreshHistory();
+  }
+  playback = status;
+  anchor = performance.now();
+  showPlayer();
+  tickPlayer();
+  return jumped;
+}
+
+async function refreshHistory() {
+  historyRequest?.abort();
+  const request = historyRequest = new AbortController();
+  try {
+    const list = await fetchJson('/api/history', {cache: 'no-store', signal: request.signal});
+    if (request !== historyRequest || !Array.isArray(list)) return;
+    hist = list.filter(p => p.t <= snap.t);
+    if (snap.hist && snap.hist.t <= snap.t && (!hist.length || snap.hist.t > hist.at(-1).t)) hist.push(snap.hist);
+    invalidate('radar');
+  } catch { /* A later sample or reconnect will refill the chart. */ }
+}
+
+async function controlPlayer(changes) {
+  if (!playback || streamLost) return;
+  if (sending) { pendingControl = {...pendingControl, ...changes}; return; }
+  if (demo) {
+    const at = positionNow();
+    if (changes.positionMs != null || at >= playback.durationMs) playback.epoch++;
+    playback.positionMs = at % playback.durationMs;
+    Object.assign(playback, changes);
+    anchor = performance.now();
+    showPlayer();
+    tickPlayer();
+    if (playback.paused) settleGauges();
+    return;
+  }
+  sending = true;
+  showPlayer();
+  try {
+    const status = await fetchJson('/api/replay', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes), signal: AbortSignal.timeout(5000),
+    });
+    // SSE owns the displayed frame. The HTTP acknowledgment can arrive first.
+    if (playback.revision < status.revision) {
+      playback = { ...playback, paused: status.paused, speed: status.speed, positionMs: status.positionMs };
+      anchor = performance.now();
+    }
+    setActionStatus(() => '');
+  } catch {
+    setActionStatus(() => tr('Playback control failed. Try again.', '回放控制失败，请重试。'), true);
+  } finally {
+    sending = false;
+    showPlayer();
+    tickPlayer();
+    if (pendingControl) {
+      const next = pendingControl;
+      pendingControl = null;
+      controlPlayer(next);
+    }
+  }
+}
+
+togglePlay.onclick = () => controlPlayer({paused: !playback.paused});
+speedSelect.onchange = () => controlPlayer({speed: +speedSelect.value});
+$('#play-peak').onclick = () => controlPlayer({positionMs: peakMs, paused: true});
+seek.oninput = () => { scrubbing = true; paintPosition(+seek.value); };
+seek.onchange = () => { scrubbing = false; controlPlayer({positionMs: +seek.value, paused: true}); };
+seek.onpointercancel = () => { scrubbing = false; tickPlayer(); };
+seek.onkeydown = event => {
+  const sign = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+  if (!sign) return;
+  event.preventDefault();
+  controlPlayer({positionMs: clamp(+seek.value + sign * (event.shiftKey ? 5000 : 1000), 0, +seek.max), paused: true});
+};
+document.addEventListener('visibilitychange', tickPlayer);
+
+
 function shiftSnap(src, off) {
   // Move every timestamp of a recorded snapshot onto today's clock.
   const s = structuredClone(src);
@@ -1000,38 +1345,47 @@ async function startDemo() {
     for (const p of s.win?.procs ?? []) p.cmd = resolve(p.cmd);
   }
   const frames = data.frames, rec0 = frames[0].t, dur = frames[frames.length - 1].t - rec0 + 1000;
-  const start = Date.now();
-  let loop = -1, idx = -1;
-  const tick = () => {
-    const el = Date.now() - start;
-    const lap = Math.floor(el / dur), within = el % dur;
-    const off = start + lap * dur - rec0;
-    if (lap !== loop) {
-      loop = lap; idx = -1;
-      flights = (data.flights ?? []).map((f) => ({ ...f, start: f.start + off, end: (f.end ?? f.start) + off }));
-      logKey = null;
-      setStats(flights[0] ?? {});
-      if (lap === 0) hist = (data.history ?? []).filter((p) => p.t < rec0).map((p) => ({ ...p, t: p.t + off }));
-    }
-    let i = idx;
-    while (i + 1 < frames.length && frames[i + 1].t - rec0 <= within) i++;
-    if (i !== idx && i >= 0) { idx = i; onSnap(shiftSnap(frames[i], off)); }
-  };
-  tick();
-  setInterval(tick, 200);
-
-
+  const offset = Date.now() - rec0;
+  flights = (data.flights ?? []).map(f => ({ ...f, start: f.start + offset, end: (f.end ?? f.start) + offset }))
+    .sort((a, b) => b.start - a.start);
+  const samples = new Map();
+  for (const p of [...(data.history ?? []), ...frames.map(s => s.hist)]) {
+    if (p) samples.set(p.t, {...p, t: p.t + offset});
+  }
+  demo = {frames, offset, history: [...samples.values()].sort((a, b) => a.t - b.t)};
+  playback = {positionMs: 0, durationMs: dur, paused: false, speed: 1, epoch: 0};
+  setTrace(frames.map(s => {
+    const active = s.runners?.find(r => r.pid === s.activePid && r.processing) ?? s.runners?.find(r => r.processing);
+    return [s.t - rec0, active?.slotOk && active.phase === 'decode' ? active.rate ?? 0 : 0];
+  }), dur);
+  anchor = performance.now();
+  showPlayer();
+  tickPlayer();
 }
 
-function onSnap(s) {
+function onSnap(s, jumped = false) {
+  const first = !D;
+  const previous = D;
   snap = { ...s, runners: s.runners ?? [], models: s.models ?? [], link: s.link ?? {ok: false} };
   s = snap;
-  if (s.hist && (!hist.length || s.hist.t > hist[hist.length - 1].t)) {
+  if (s.hist && s.hist.t <= s.t && (!hist.length || s.hist.t > hist[hist.length - 1].t)) {
     hist.push(s.hist);
-    if (hist.length > 700) hist.splice(0, hist.length - 700);
+    if (hist.length > 600) hist.splice(0, hist.length - 600);
   }
+  if (document.hidden) return;
   D = derive(s);
+  if (MODE === 'replay' || MODE === 'demo') {
+    const completed = lastCompletedFlight();
+    if (statsRecord !== completed) setStats(completed ?? {});
+    updateClock();
+  }
+  if (jumped) {
+    inspectPoint(-1);
+    prev.t = 0;
+    T.trend = T.fpx = T.fpy = cpuPwrPeak = 0;
+  }
   setTargets(D);
+  preparePaint(previous, jumped || first || playback?.paused);
   updateTop(D);
   updateGpu(D);
   updateSys(D);
@@ -1062,7 +1416,7 @@ function derive(s) {
   d.gpu = gpus[selectedGpuIdx] ?? gpus[0] ?? null;
   d.win = s.win;
   d.procs = s.win?.procs ?? [];
-  d.runner = s.runners.find((r) => r.pid === s.activePid && r.processing) ?? null;
+  d.runner = s.runners.find((r) => r.pid === s.activePid && r.processing) ?? s.runners.find(r => r.processing) ?? null;
   d.model = null;
   if (d.runner) d.model = s.models.find((m) => m.show?.blob && normPath(m.show.blob) === normPath(d.runner.modelBlob)) ?? null;
   if (!d.model && (!d.runner || s.models.length === 1)) d.model = s.models[0] ?? null;
@@ -1111,8 +1465,13 @@ function derive(s) {
   return d;
 }
 
+function lastCompletedFlight() {
+  return MODE === 'live' ? flights[0] : flights.find(f => (f.end ?? f.start) <= snap.t);
+}
+
 function lastSortie() {
-  const a = flights[0] && { ...flights[0], src: 'test' };
+  const completed = lastCompletedFlight();
+  const a = completed && { ...completed, src: 'test' };
   const b = (snap?.sorties ?? []).find((x) => !overlapsFlight(x));
   if (!a) return b ?? null;
   if (!b) return a;
@@ -1237,16 +1596,25 @@ function updateTop(d) {
     el.title = why ? tr("{0}\nCurrent reading: {1}", "{0}\n当前：{1}", tip, why) : tip;
   }
   const count = Object.values(d.cautions.L).filter((level) => level === 1 || level === 2).length;
+  for (const [id, percent, level] of [
+    ['gpu', d.gpu?.memTotal && d.gpu.memUsed != null ? d.gpu.memUsed * 100 / d.gpu.memTotal : null, d.cautions.L.vram],
+    ['cpu', d.memUsedPct, d.cautions.L.ram],
+  ]) {
+    const meter = $('#meter-' + id);
+    meter.style.setProperty('--usage', clamp(percent ?? 0, 0, 100).toFixed(1) + '%');
+    meter.dataset.level = level ?? 0;
+  }
+  $('#alert-count').dataset.severity = Object.values(d.cautions.L).includes(2) ? 2 : 1;
   $('#alert-count').textContent = count ? tr('· {0} active', '· {0} 项生效', count) : '';
   renderMasters();
 }
 function updateClock() {
   const clock = $('#clk');
-  const now = new Date();
+  const now = new Date(MODE !== 'live' && snap ? snap.t : Date.now());
   clock.dateTime = now.toISOString();
   clock.textContent = fTime(now);
 }
-setInterval(updateClock, 1000);
+setInterval(() => { if (!document.hidden && MODE === 'live') updateClock(); }, 1000);
 
 // ---------------------------------------------------------------- rows helper
 function rowsHtml(items) {
@@ -1258,6 +1626,13 @@ function rowsHtml(items) {
     const title = it.title ?? String(it.v).replace(/<[^>]*>/g, '');
     return `<div class="${cls}"><span class="k">${it.k}</span><span class="v" title="${esc(title)}">${it.v}</span>${bar}</div>`;
   }).join('');
+}
+
+const rowMarkup = new WeakMap();
+function renderRows(el, markup) {
+  if (rowMarkup.get(el) === markup) return;
+  rowMarkup.set(el, markup);
+  el.innerHTML = markup;
 }
 
 function updateGpu(d) {
@@ -1283,7 +1658,7 @@ function updateGpu(d) {
   $('#gpu-name').textContent = g?.name ?? '';
   if (!g) {
     const text = d.s.gpuErr ? tr('GPU telemetry unavailable', 'GPU 遥测不可用') : tr('Waiting for GPU telemetry…', '等待 GPU 遥测…');
-    $('#gpu-rows').innerHTML = `<div class="empty" title="${esc(d.s.gpuErr)}">${text}</div>`;
+    renderRows($('#gpu-rows'), `<div class="empty" title="${esc(d.s.gpuErr)}">${text}</div>`);
     return;
   }
   const bits = reasonBits(g);
@@ -1291,7 +1666,7 @@ function updateGpu(d) {
   const r = d.rproc;
   const pstateNote = { P0: tr("Maximum performance", "最高性能"), P2: tr("High performance", "高性能"), P3: tr("Medium", "中等"), P5: tr("Low", "低"), P8: tr("Energy saving", "节能"), Metal: tr("Unified memory architecture", "统一内存架构") }[g.pstate] ?? '';
   const isApple = g.vendor === 'apple';
-  $('#gpu-rows').innerHTML = rowsHtml([
+  renderRows($('#gpu-rows'), rowsHtml([
     { k: isApple ? tr("Metal memory", "Metal 内存") : tr("GPU memory", "显存"), v: `${fNum(g.memUsed)} / ${fNum(g.memTotal)} MiB`, bar: g.memTotal ? g.memUsed / g.memTotal : null, lvl: g.memTotal ? lvlOf(g.memUsed / g.memTotal, 0.95, 0.99) : 0 },
     r && r.gpuDed != null && { k: tr("Runner GPU memory", "推理进程显存"), v: tr("Dedicated {0} + shared {1}", "专用 {0} + 共享 {1}", fBytes(r.gpuDed), fBytes(r.gpuShared)), sub: true,
       title: tr("Windows GPU Process Memory counter. Shared GPU memory uses system RAM.", "来自 Windows 的 GPU Process Memory 计数器。共享显存使用系统内存。") },
@@ -1303,7 +1678,7 @@ function updateGpu(d) {
     { k: tr("Performance state", "性能档位"), v: `${esc(g.pstate ?? '—')} ${pstateNote}` },
     (!isApple || g.pcieGen != null) && { k: tr("PCIe bus", "PCIe 总线"), v: g.pcieGen ? tr("Gen {0} ×{1}", "第 {0} 代 ×{1}", g.pcieGen, g.pcieWidth) : '—', title: tr("On discrete GPUs, CPU offload can require transfers across PCIe.", "使用独立 GPU 时，将模型层分配给 CPU 可能产生 PCIe 数据传输。") },
     (!isApple || g.reasons != null) && { k: tr("Clock limit reasons", "限频原因"), v: esc(reasons), lvl: bits & 0xC0 ? 2 : bits & 0x28 ? 1 : 0 },
-  ]);
+  ]));
 }
 
 function updateSys(d) {
@@ -1311,7 +1686,7 @@ function updateSys(d) {
   $('#cpu-name').textContent = w?.cpu?.name ?? '';
   if (!w?.cpu || !w?.mem) {
     const text = d.s.winErr ? tr('System telemetry unavailable', '系统遥测不可用') : tr('Waiting for system telemetry…', '等待系统遥测…');
-    $('#sys-rows').innerHTML = `<div class="empty" title="${esc(d.s.winErr)}">${text}</div>`;
+    renderRows($('#sys-rows'), `<div class="empty" title="${esc(d.s.winErr)}">${text}</div>`);
     return;
   }
   const m = w.mem;
@@ -1319,7 +1694,7 @@ function updateSys(d) {
   const commitUsed = m.commitTotal - m.commitAvail;
   const r = d.rproc, sv = d.serve;
   const hf = m.hardFaults;
-  $('#sys-rows').innerHTML = rowsHtml([
+  renderRows($('#sys-rows'), rowsHtml([
     { k: tr("CPU clock", "CPU 频率"), v: w.cpu.mhz ? `${fNum(w.cpu.mhz)} MHz` : '—' },
     { k: tr("CPU package power", "CPU 封装功耗"), v: fW(w.cpu.power), title: tr("CPU package power reported by an available hardware sensor, such as RAPL.", "由可用硬件传感器（例如 RAPL）报告的 CPU 封装功耗。") },
     { k: tr("Measured CPU + GPU power", "CPU 和 GPU 实测功耗"), v: fW(d.totPwr), title: tr("Excludes motherboard, memory, drives, fans, and power supply losses.", "不含主板、内存、硬盘、风扇和电源损耗") },
@@ -1340,7 +1715,7 @@ function updateSys(d) {
     sv && { k: tr("Server process", "服务进程"), v: `ollama serve #${sv.pid} · ${sv.cpu.toFixed(1)}% · ${fBytes(sv.ws)}` },
     { k: tr("CLI sessions", "终端会话"), v: fNum(d.clients.length),
       title: d.clients.map((c) => c.cmd).filter(Boolean).join('\n') },
-  ]);
+  ]));
 }
 
 // ---------------------------------------------------------------- model information
@@ -1488,6 +1863,79 @@ function drawLayers() {
   g.fillStyle = C.hud; text(g, tr("GPU {0} layers", "GPU {0} 层", L.layersGpu), w, h - 5, 'right');
 }
 
+// A and B are saved benchmark runs. External runner observations have
+// different timing boundaries and are shown separately in the log.
+const runA = $('#run-a'), runB = $('#run-b');
+let comparedFlights = null, compareLang;
+const runId = f => JSON.stringify([f.start, f.model]);
+function updateRunOptions() {
+  if (flights === comparedFlights && lang === compareLang) return;
+  comparedFlights = flights;
+  compareLang = lang;
+  $('#compare').hidden = flights.length < 2;
+  if (flights.length < 2) {
+    runA.replaceChildren();
+    runB.replaceChildren();
+    $('#comparison').replaceChildren();
+    return;
+  }
+  const ids = flights.map(runId);
+  const first = ids.includes(runA.value) ? runA.value : ids[1];
+  const second = ids.includes(runB.value) && runB.value !== first ? runB.value : ids.find(id => id !== first);
+  for (const select of [runA, runB]) {
+    select.replaceChildren(...flights.map((f, i) => {
+      const extra = f.cold ? tr(' · Cold', ' · 冷启动') : '';
+      return new Option(fTime(f.start) + '  ' + (f.model ?? '—') + extra, ids[i]);
+    }));
+  }
+  runA.value = first;
+  runB.value = second;
+  drawComparison();
+}
+
+function drawComparison() {
+  if (flights.length < 2) return;
+  const a = flights[runA.selectedIndex], b = flights[runB.selectedIndex];
+  const channels = f => [Number.isFinite(f.cpuJ) ? 'CPU' : '', Number.isFinite(f.gpuJ) ? 'GPU' : ''].filter(Boolean).join(' + ');
+  const energyComparable = channels(a) && channels(a) === channels(b);
+  const metrics = [
+    [label('ttftShort'), 'ttft', fSec, true],
+    [label('loadShort'), 'load', fSec, true],
+    [label('prefillRate'), 'ppRate', fTps],
+    [label('decodeThroughput'), 'tgRate', fTps],
+    [label('energyShort'), 'energyJ', fJ, true],
+  ];
+  $('#comparison').innerHTML = metrics.map(([name, key, format, lower]) => {
+    const x = a[key], y = b[key];
+    const valid = Number.isFinite(x) && Number.isFinite(y) && x > 0 && y >= 0 && (key !== 'energyJ' || energyComparable);
+    const diff = valid ? (y / x - 1) * 100 : 0;
+    const digits = diff.toFixed(diff > -100 && diff < -99.95 ? 2 : 1);
+    const delta = valid ? (diff >= .05 ? '+' : '') + digits + '%' : '—';
+    const color = !valid || Math.abs(diff) < .05 ? 'muted' : (diff < 0) === !!lower ? 'hud' : 'amber';
+    const width = v => Number.isFinite(v) && v > 0 ? v / Math.max(x || 0, y || 0) * 100 : 0;
+    return '<div>' + name + '</div><span>' + format(x) + '</span><span>' + format(y) + '</span>' +
+      '<div class="pair" aria-hidden="true"><i style="width:' + width(x) + '%"></i><i style="width:' + width(y) + '%"></i></div>' +
+      '<b style="color:var(--' + color + ')">' + delta + '</b>';
+  }).join('');
+  const details = f => fNum(f.promptTokens) + ' / ' + fNum(f.decoded);
+  const notes = [tr('Tokens in / out', '输入 / 输出 token') + '   A ' + details(a) + '   B ' + details(b)];
+  if (!energyComparable) notes.push(tr('Energy comparison needs matching sensors.', '功耗传感器不同或缺失，未计算能耗差值。'));
+  else notes.push(channels(a));
+  if (['model', 'cold', 'ctx', 'think', 'promptTokens'].some(k => a[k] !== b[k])) {
+    notes.push(tr('Run settings or input lengths differ.', '运行设置或输入长度不同。'));
+  }
+  $('#compare-note').textContent = notes.join('   ·   ');
+  for (const [self, other] of [[runA, runB], [runB, runA]]) {
+    for (const option of self.options) option.disabled = option.value === other.value;
+  }
+}
+runA.onchange = runB.onchange = drawComparison;
+$('#swap-runs').onclick = () => {
+  [runA.value, runB.value] = [runB.value, runA.value];
+  drawComparison();
+};
+
+
 // ---------------------------------------------------------------- flight log
 let logKey = null;
 function logEntries() {
@@ -1520,6 +1968,7 @@ function linkFlightsToRunner() {
 
 function updateLog() {
   linkFlightsToRunner();
+  updateRunOptions();
   const rows = logEntries();
   const key = JSON.stringify([rows, $('#log-search').value, $('#log-source').value]);
   if (key === logKey) return;
@@ -1588,7 +2037,7 @@ $('#log-csv').onclick = () => {
 
 // ---------------------------------------------------------------- targets + smoothing
 function setTargets(d) {
-  const now = performance.now();
+  const now = d.s.t;
   const g = d.gpu;
   T.tps = d.tps ?? 0;
   T.gpu = g?.util ?? 0;
@@ -1638,13 +2087,13 @@ function text(g, s, x, y, align = 'left', base = 'middle') { g.textAlign = align
 function glow(g, color, blur = 5) { g.strokeStyle = color; g.fillStyle = color; g.shadowColor = color; g.shadowBlur = blur; }
 
 // ---------------------------------------------------------------- HUD
-function drawHud(now) {
+function drawHud() {
   const { g, w, h } = surface('hud');
   if (w < 10 || h < 10) return;
-  const fs = clamp(Math.min(w / 46, h / 30), 10, 17);
+  const fs = clamp(Math.min(w / 54, h / 31), 10, 16);
   const big = fs * 1.5;
   const cx = w / 2, cy = h * 0.5;
-  const narrow = w < 560; // phone: the top bar already shows model and power, so drop the duplicates
+  const narrow = w < 600; // phone: the top bar already shows model and power, so drop the duplicates
   const tx = Math.min(w * 0.36, w / 2 - fs * 6.8); // keep the tape readout boxes inside the HUD
   g.lineWidth = 1.4;
   g.font = `${fs}px ${MONO}`;
@@ -1716,11 +2165,11 @@ function drawHud(now) {
 
   // speed tape: decode tok/s
   const tapeH = h * 0.44;
-  const peak = Math.max(d?.runner?.peak ?? 0, ...flights.slice(0, 10).map((f) => f.tgRate ?? 0));
+  const peak = d?.runner?.peak;
   vTape(g, {
     x: cx - tx, yc: cy, H: tapeH, value: S.tps, pxPer: tapeH / 30, minor: 1, major: 5, side: 'left', fs, big,
     fmt: (v) => d?.tps == null ? '—' : v.toFixed(1), label: (v) => String(v), min: 0,
-    title: tr("Decode", "解码"), sub: 'tok/s', foot: tr("Peak {0}", "峰值 {0}", fTps(peak)),
+    title: tr("Decode", "解码"), sub: 'tok/s', foot: tr("Runner peak {0}", "进程峰值 {0}", fTps(peak)),
     bug: d?.last?.tgRate, trend: S.trend * 3,
   });
 
@@ -1735,8 +2184,7 @@ function drawHud(now) {
 
   // phase annunciation + live request
   const ph = phaseInfo(d?.phase ?? 'PARKED');
-  const blink = !reducedMotion.matches && d?.phase === 'SPOOLUP' && Math.floor(now / 400) % 2 === 0;
-  if (!blink) {
+  {
     glow(g, ph[2], 8);
     g.font = `bold ${big * 1.15}px ${MONO}`;
     text(g, `◆ ${ph[0]} ◆`, cx, h * 0.83, 'center');
@@ -1747,9 +2195,11 @@ function drawHud(now) {
   if (run?.processing && run.sortie) {
     g.font = `${fs * 0.9}px ${MONO}`; glow(g, C.text, 3);
     const input = run.task?.promptTokens ?? run.promptTokens;
-    text(g, tr("Input {0} · Output {1} · Elapsed {2}", "本次 输入 {0} · 输出 {1} · 已用 {2}", fNum(input), fNum(run.decoded), fClock((Date.now() - run.sortie.t0) / 1000)), cx, h * 0.83 + big * 1.9, 'center');
+    text(g, tr("Input {0} · Output {1} · Elapsed {2}", "本次 输入 {0} · 输出 {1} · 已用 {2}", fNum(input), fNum(run.decoded), fClock((d.s.t - run.sortie.t0) / 1000)), cx, h * 0.83 + big * 1.9, 'center');
   }
   glow(g, C.hud, 5);
+
+  if (narrow) return;
 
   // corner data blocks
   g.font = `${fs}px ${MONO}`;
@@ -1774,8 +2224,6 @@ function drawHud(now) {
   g.fillStyle = C.muted; g.shadowBlur = 0;
   text(g, last ? tr("Last {0} {1}", "上次 {0} {1}", last.src === 'test' ? tr("Test Flight", "试飞") : tr("External", "外部"), fTime(last.start)) : tr("Last —", "上次 —"), rx, by + lh * 4, 'right');
   glow(g, C.hud, 5);
-
-  if (narrow) return;
 
   // top-left: model; top-right: keep-alive "fuel"
   const ty = h * 0.05;
@@ -1989,17 +2437,72 @@ function drawCores() {
 // ---------------------------------------------------------------- radar (strip charts)
 document.querySelectorAll('#radar-osb button').forEach((b) => b.onclick = () => {
   radarWindow = +b.dataset.w;
+  invalidate('radar');
   for (const button of document.querySelectorAll('#radar-osb button')) {
     button.classList.toggle('on', button === b);
     button.setAttribute('aria-pressed', String(button === b));
   }
 });
 
+// Keep the cursor in recorded time as the chart moves beneath it.
+const radar = $('#radar'), sampleTip = $('#sample-tip'), cursor = $('#sample-cursor');
+let chartPoints = [], chartEnd = 0, cursorTime = null;
+function inspectPoint(index) {
+  const point = chartPoints[index];
+  const widthMs = radarWindow * 1000;
+  if (!point || point.t < chartEnd - widthMs) {
+    sampleTip.hidden = cursor.hidden = true;
+    cursorTime = null;
+    return;
+  }
+  const fraction = 1 - (chartEnd - point.t) / widthMs;
+  cursorTime = point.t;
+  cursor.hidden = sampleTip.hidden = false;
+  cursor.style.left = radar.offsetLeft + fraction * radar.clientWidth + 'px';
+  cursor.style.top = radar.offsetTop + 'px';
+  cursor.style.height = radar.clientHeight - 14 + 'px';
+  sampleTip.style.top = radar.offsetTop + 8 + 'px';
+  sampleTip.style.left = fraction > .5 ? '20px' : 'auto';
+  sampleTip.style.right = fraction > .5 ? 'auto' : '20px';
+  const pct = v => v == null ? '—' : Math.round(v) + '%';
+  sampleTip.textContent = [
+    fTime(point.t) + '   ' + fTps(point.tps) + ' tok/s',
+    'GPU ' + pct(point.gpu) + '   CPU ' + pct(point.cpu),
+    'VRAM ' + fMiB(point.vram) + '   RAM ' + pct(point.ram),
+    fW(point.totPwr) + '   ' + (point.temp == null ? '—' : point.temp + ' °C'),
+  ].join('\n');
+}
+function inspectAt(event) {
+  const t = chartEnd - (1 - event.offsetX / radar.clientWidth) * radarWindow * 1000;
+  const index = chartPoints.findIndex(p => p.t >= t);
+  const closest = index < 0 ? chartPoints.length - 1 : index > 0 && t - chartPoints[index - 1].t < chartPoints[index].t - t ? index - 1 : index;
+  if (cursorTime !== chartPoints[closest]?.t) inspectPoint(closest);
+}
+radar.onpointerdown = inspectAt;
+radar.onpointermove = inspectAt;
+radar.onpointerleave = event => { if (event.pointerType !== 'touch') inspectPoint(-1); };
+radar.onblur = () => inspectPoint(-1);
+radar.onkeydown = event => {
+  if (!['ArrowLeft','ArrowRight','Escape','Home','End'].includes(event.key)) return;
+  event.preventDefault();
+  const index = chartPoints.findIndex(p => p.t === cursorTime);
+  const last = chartPoints.length - 1;
+  const first = chartPoints.findIndex(p => p.t >= chartEnd - radarWindow * 1000);
+  if (event.key === 'Escape' || first < 0) return inspectPoint(-1);
+  if (event.key === 'Home') return inspectPoint(first);
+  if (event.key === 'End' || index < 0) return inspectPoint(last);
+  inspectPoint(clamp(index + (event.key === 'ArrowLeft' ? -1 : 1), first, last));
+};
+
+
 function drawRadar() {
   const { g, w, h } = surface('radar');
   if (w < 10 || h < 40) return;
-  const now = Date.now(), W = radarWindow * 1000;
-  const pts = hist.filter((p) => p.t >= now - W - 2000);
+  const now = snap?.t ?? Date.now(), W = radarWindow * 1000;
+  const pts = hist.filter((p) => p.t <= now && p.t >= now - W - 2000);
+  chartPoints = pts;
+  chartEnd = now;
+  if (cursorTime != null) inspectPoint(pts.findIndex(p => p.t === cursorTime));
   const memTotal = D?.s.gpus?.[0]?.memTotal || Math.max(1024, ...pts.map((sample) => sample.vram ?? 0)) * 1.05;
   const maxTps = Math.max(10, ...pts.map((p) => p.tps ?? 0)) * 1.15;
   const maxPwr = Math.max(100, ...pts.map((p) => p.totPwr ?? 0)) * 1.1;
@@ -2022,7 +2525,7 @@ function drawRadar() {
     g.strokeRect(0.5, y0 + 0.5, w - 1, laneH - 1);
     g.setLineDash([2, 4]);
     for (let q = 1; q < 4; q++) line(g, 0, y0 + laneH * q / 4, w, y0 + laneH * q / 4);
-    for (let s = 60; s < radarWindow; s += radarWindow <= 60 ? 15 : 60) line(g, xOf(now - s * 1000), y0, xOf(now - s * 1000), y0 + laneH);
+    for (let s = radarWindow <= 60 ? 15 : 60; s < radarWindow; s += radarWindow <= 60 ? 15 : 60) line(g, xOf(now - s * 1000), y0, xOf(now - s * 1000), y0 + laneH);
     g.setLineDash([]);
     g.fillStyle = C.muted;
     text(g, lane.title, 6, y0 + 9, 'left');
@@ -2057,19 +2560,91 @@ function drawRadar() {
 }
 
 // ---------------------------------------------------------------- render loop
-// Capped at ~30 fps (charts at ~4 fps) so the cockpit itself barely loads the GPU it is measuring.
+// Only visible instruments need a backing bitmap. The dial transition ends
+// exactly on its target. Charts are invalidated by samples, not by animation.
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-let lastFrame = performance.now(), lastSlow = 0;
+const instruments = [...document.querySelectorAll('canvas')];
+const visible = new Set(), dirty = new Set();
+const moving = ['hud', 'gpu-dials', 'sys-dials'];
+const from = {...S};
+let scheduled = false, animationStart = null, lastFrame = 0;
+function invalidate(id) {
+  if (!visible.has(id) || document.hidden) return;
+  dirty.add(id);
+  if (!scheduled) {
+    scheduled = true;
+    requestAnimationFrame(frame);
+  }
+}
+function invalidateAll() { visible.forEach(invalidate); }
+function settleGauges() {
+  animationStart = null;
+  Object.assign(S, T);
+  moving.forEach(invalidate);
+}
+function preparePaint(previous, immediate) {
+  if (immediate || reducedMotion.matches || !moving.some(id => visible.has(id))) {
+    settleGauges();
+  } else {
+    // A fast stream may deliver new targets before the preceding transition
+    // can draw. Keep its start time until the next paint to avoid starvation.
+    if (animationStart == null || animationStart <= lastFrame) {
+      Object.assign(from, S);
+      animationStart = Object.keys(T).some(k => Math.abs(T[k] - S[k]) > .01) ? performance.now() : null;
+    }
+    moving.forEach(invalidate);
+  }
+  invalidate('cores');
+  if (immediate || previous?.s.hist?.t !== D.s.hist?.t || previous?.s.gpus?.[0]?.memTotal !== D.s.gpus?.[0]?.memTotal) invalidate('radar');
+  if (immediate || previous?.layersCpu !== D.layersCpu || previous?.layersGpu !== D.layersGpu) invalidate('layers');
+}
+const visibility = new IntersectionObserver(entries => {
+  for (const {isIntersecting, target: {id}} of entries) {
+    if (isIntersecting) {
+      visible.add(id);
+      invalidate(id);
+    } else {
+      visible.delete(id);
+      dirty.delete(id);
+    }
+  }
+});
+const sizeChanges = new ResizeObserver(entries => entries.forEach(({target}) => invalidate(target.id)));
+for (const canvas of instruments) {
+  visibility.observe(canvas);
+  sizeChanges.observe(canvas);
+}
+window.addEventListener('resize', invalidateAll);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    if (snap && D?.s !== snap) onSnap(snap, true);
+    settleGauges();
+    invalidateAll();
+  }
+});
+reducedMotion.addEventListener('change', settleGauges);
 function frame(now) {
-  if (now - lastFrame < 31) { requestAnimationFrame(frame); return; }
-  const dt = Math.min(0.25, (now - lastFrame) / 1000);
+  scheduled = false;
+  if (document.hidden || !dirty.size) return;
+  if (animationStart != null && now - lastFrame < 46) {
+    scheduled = true;
+    requestAnimationFrame(frame);
+    return;
+  }
   lastFrame = now;
-  const a = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / 0.28);
-  for (const key in T) S[key] += (T[key] - S[key]) * a;
+  const paint = new Set(dirty);
+  dirty.clear();
+  if (animationStart != null) {
+    const progress = clamp((now - animationStart) / 300, 0, 1);
+    for (const key in S) S[key] = T[key] + (from[key] - T[key]) * (1 - progress) ** 3;
+    if (progress < 1) moving.forEach(invalidate);
+    else animationStart = null;
+  } else Object.assign(S, T);
+
   try {
-    drawHud(now);
+    if (paint.has("hud")) drawHud();
     const g = D?.gpu;
-    drawDials('gpu-dials', [
+    if (paint.has('gpu-dials')) drawDials('gpu-dials', [
       { label: tr("GPU load", "GPU 负载"), unit: '%', v: g?.util != null ? S.gpu : null, min: 0, max: 100, fmt: (v) => v.toFixed(0), color: C.cyan },
       { label: tr("Mem ctl", "显存控制器"), unit: '%', v: g?.memUtil != null ? S.memUtil : null, min: 0, max: 100, fmt: (v) => v.toFixed(0) },
       { label: tr("Temperature", "温度"), unit: '°C', v: g?.temp != null ? S.temp : null, min: 20, max: 100, amber: 80, red: 87, fmt: (v) => v.toFixed(0) },
@@ -2077,18 +2652,17 @@ function frame(now) {
     ]);
     const L = D?.logical ?? 16;
     const cpuMax = Math.max(150, Math.ceil(cpuPwrPeak * 1.25 / 50) * 50);
-    drawDials('sys-dials', [
+    if (paint.has('sys-dials')) drawDials('sys-dials', [
       { label: tr("CPU use", "CPU 占用"), unit: '%', v: D?.win ? S.cpu : null, min: 0, max: 100, amber: 85, red: 97, fmt: (v) => v.toFixed(0), color: C.amber },
       { label: tr("CPU power", "CPU 功耗"), unit: `W / ${cpuMax}`, v: D?.cpuPwr != null ? S.cpuPwr : null, min: 0, max: cpuMax, fmt: (v) => v.toFixed(0), color: C.magenta },
       { label: tr("Memory", "内存"), unit: '%', v: D?.memUsedPct != null ? S.ram : null, min: 0, max: 100, amber: 90, red: 97, fmt: (v) => v.toFixed(0) },
       { label: tr("Runner cores", "推理核心"), unit: tr("cores / {0}", "核 / {0}", L), v: D?.rproc ? S.rcores : null, min: 0, max: L, fmt: (v) => v.toFixed(1) },
     ]);
-    drawCores();
-    if (now - lastSlow > 250) { lastSlow = now; drawRadar(); drawLayers(); }
+    if (paint.has('cores')) drawCores();
+    if (paint.has('radar')) drawRadar();
+    if (paint.has('layers')) drawLayers();
   } catch (e) { console.error(e); }
-  requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
 // ---------------------------------------------------------------- test flight
 const PRESETS = {
@@ -2122,6 +2696,7 @@ $('#tf-prompt').oninput = () => {
 };
 applyPreset(activePreset, true);
 
+let retryModelsAt = 0;
 let modelsAvailable = false, modelsLoaded = false, modelsLoading = false, previousLink = false;
 function renderModelPlaceholder() {
   const select = $('#tf-model');
@@ -2131,7 +2706,7 @@ function renderModelPlaceholder() {
     : !D?.link.ok ? tr('Ollama disconnected', 'Ollama 未连接')
     : modelsLoaded ? tr('No installed models', '尚未安装模型')
     : tr('Models unavailable', '模型列表不可用');
-  select.replaceChildren(new Option(text, ''));
+  if (select.options.length !== 1 || select.options[0].text !== text) select.replaceChildren(new Option(text, ''));
 }
 
 function renderModelControls() {
@@ -2157,6 +2732,7 @@ async function loadModelList() {
     modelsAvailable = names.length > 0;
   } catch (error) {
     modelsLoaded = false;
+    retryModelsAt = performance.now() + 10000;
     if (previousLink) setStatus(() => tr('Model list unavailable. Try Refresh.', '模型列表不可用，请尝试刷新。'));
   } finally {
     modelsLoading = false;
@@ -2167,16 +2743,15 @@ async function loadModelList() {
 $('#tf-refresh').onclick = loadModelList;
 
 const out = $('#tf-out');
-function outAppend(text, kind) {
-  const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
+function appendChunk(text, kind = '') {
   let last = out.lastChild;
-  if (!last || last.className !== (kind ?? '')) {
+  if (!last || last.className !== kind) {
     last = document.createElement('span');
-    last.className = kind ?? '';
+    last.className = kind;
+    last.append(document.createTextNode(''));
     out.append(last);
   }
-  last.textContent += text;
-  if (atBottom) out.scrollTop = out.scrollHeight;
+  last.firstChild.appendData(text);
 }
 
 let statusText = () => label('ready'), statsRecord = {};
@@ -2223,7 +2798,28 @@ async function waitUnloaded(model, signal) {
 
 async function streamFlight(res) {
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '', final;
+  let buffer = '', final, pendingFrame = 0;
+  const chunks = [];
+  // Measure arrivals immediately. Read scroll geometry once per paint and
+  // flush the last batch synchronously on completion, error or abort.
+  function flush() {
+    if (pendingFrame) cancelAnimationFrame(pendingFrame);
+    pendingFrame = 0;
+    if (!chunks.length) return;
+    const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
+    for (const {text, kind} of chunks) appendChunk(text, kind);
+    chunks.length = 0;
+    if (atBottom) out.scrollTop = out.scrollHeight;
+    const elapsed = (performance.now() - flight.t0) / 1000;
+    setStatus(() => tr('Streaming · {0} chunks · {1}', '流式生成 · {0} 个数据块 · {1}', flight.tokens, fSec(elapsed)));
+    $('#st-ttft').textContent = fSec((flight.tFirst - flight.t0) / 1000);
+  }
+  function queue(text, kind) {
+    const last = chunks.at(-1);
+    if (last && last.kind === kind) last.text += text;
+    else chunks.push({text, kind});
+    if (!pendingFrame) pendingFrame = requestAnimationFrame(flush);
+  }
   function consume(line) {
     if (!line.trim()) return;
     const chunk = JSON.parse(line);
@@ -2232,12 +2828,8 @@ async function streamFlight(res) {
       const now = performance.now();
       flight.tFirst ??= now;
       flight.tokens++;
-      const elapsed = (now - flight.t0) / 1000;
-      const ttft = (flight.tFirst - flight.t0) / 1000;
-      if (chunk.thinking) outAppend(chunk.thinking, 'think');
-      if (chunk.response) outAppend(chunk.response);
-      setStatus(() => tr('Streaming · {0} chunks · {1}', '流式生成 · {0} 个数据块 · {1}', flight.tokens, fSec(elapsed)));
-      $('#st-ttft').textContent = fSec(ttft);
+      if (chunk.thinking) queue(chunk.thinking, 'think');
+      if (chunk.response) queue(chunk.response, '');
     }
     if (chunk.done) final = chunk;
   }
@@ -2253,6 +2845,7 @@ async function streamFlight(res) {
     }
     consume(buffer);
   } finally {
+    flush();
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
@@ -2322,7 +2915,7 @@ $('#tf-go').onclick = async () => {
       fTps(rec.tgRate), fTps(rec.ppRate), rec.doneReason === 'length' ? tr(' · Output token limit reached', ' · 已达到输出 token 上限') : ''));
   } catch (error) {
     if (ctrl.signal.aborted) setStatus(() => tr('Aborted', '已中止'));
-    else { setStatus(() => tr('Request failed', '请求失败')); outAppend('\n' + error.message, 'err'); }
+    else { setStatus(() => tr('Request failed', '请求失败')); appendChunk('\n' + error.message, 'err'); }
   } finally {
     flight.active = false;
     flight.ctrl = null;

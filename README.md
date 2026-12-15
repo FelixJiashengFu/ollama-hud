@@ -80,6 +80,14 @@ Use **Layout** to switch views and the language control to switch between Englis
 
 Open **Guides** in the Web toolbar for walkthroughs on connecting, reading latency and throughput, running repeatable benchmarks, diagnosing context and KV-cache pressure, interpreting thinking and tool use, exporting recordings, and setting up phone access or Prometheus. Interface terminology follows the selected language. Model tags, API field names, units and raw diagnostics retain their source spelling.
 
+### Inspect a run
+
+* **Pause on a spike.** Launch `Start-Replay.cmd` on Windows or use `ollama-hud serve --open --replay demo/demo.json`. The timeline shows sampled decode throughput. **Peak** pauses at the highest sampled rate, which can differ from the runner’s own peak. Drag to pause at a specific time. With the slider focused, use the arrow keys for one second or hold Shift for five. Choose 0.25× to 4× from the menu.
+* **Check related readings.** Hover or tap a trend, or focus the chart and use the arrow keys. Read the CPU, GPU, memory, power and temperature sampled together. Escape hides the cursor. The main readouts follow the selected frame. The log and comparison selectors cover the whole recording.
+* **Compare benchmarks.** Save two runs in Test Flight, then pick A and B. The table computes `100 × (B − A) / A` for positive baselines. Missing or different CPU/GPU energy channels suppress the energy delta. Match workload, settings and hardware before interpreting the change.
+
+The static demo has a private browser clock. In Rust replay mode all authorized viewers share the same position, pause state and speed. Terminal pause still freezes just that screen.
+
 ### Panel screenshots
 
 | Cockpit · English | Operations · Simplified Chinese |
@@ -90,7 +98,7 @@ Open **Guides** in the Web toolbar for walkthroughs on connecting, reading laten
 | --- | --- |
 | ![Bench Lab · English](docs/views/bench.webp) | ![Compact · Simplified Chinese](docs/views/compact.webp) |
 
-The screenshots show different instants during playback of the bundled file. [Open the replay demo](https://felixjiashengfu.github.io/ollama-hud/)
+The screenshots show the same peak decode frame from the bundled file. [Open the replay demo](https://felixjiashengfu.github.io/ollama-hud/)
 
 ## Practical workflows
 
@@ -204,13 +212,15 @@ Use the address printed on startup. These routes are served by the Rust engine. 
 | --- | --- | --- |
 | GET | `/api/health` | Engine version, platform, uptime, recording state and Ollama reachability. |
 | GET | `/api/snapshot` | Current telemetry as JSON. |
-| GET | `/api/stream` | Initial snapshot followed by live server-sent events. Default interval is 250 ms. |
+| GET | `/api/stream` | Initial snapshot followed by live server-sent events. Live interval defaults to 250 ms. Replay suppresses repeated frames and reports control changes. |
+| GET | `/api/replay` | Replay trace of `[offsetMs, decodeTokPerSec]` pairs. The current clock is in `engine.playback` on snapshots. |
+| POST | `/api/replay` | JSON with one or more of `paused`, `positionMs` (0 up to but excluding duration), `speed` (0.125–16). Both replay routes return 409 in live mode. |
 | GET | `/api/history` | Up to 600 samples at approximately one sample per second in live mode. |
 | GET | `/api/flights`, `/api/stats` | Flight records and per-model summaries. |
 | POST, DELETE | `/api/flights` | Add a flight record or clear the store. |
 | GET | `/api/lan` | LAN pairing information, with pairing URLs and QR code available on loopback. |
 | POST | `/api/record/start`, `/api/record/stop` | Start or stop snapshot recording. |
-| GET | `/api/record/status`, `/api/record/export` | Inspect recording progress or export its JSON. |
+| GET | `/api/record/status`, `/api/record/export` | Inspect progress or export JSON. Concurrent exports return 429 while one is in progress. |
 | GET | `/metrics` | Prometheus text exposition. |
 | GET, POST | `/ollama/api/tags`, `/ollama/api/ps`, `/ollama/api/generate` | Forwards model lists and generation to Ollama in live mode. Tags and model residency use GET. Generation uses POST. |
 
