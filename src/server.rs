@@ -28,7 +28,8 @@ use tokio_stream::wrappers::BroadcastStream;
 
 use crate::auth::{DENIED_PAGE, extract_cookie_key, is_loopback, lan_addresses, render_qr_svg};
 use crate::metrics::render_prometheus;
-use crate::models::FlightRecord;
+use crate::models::{FlightRecord, HistoryPoint, Snapshot};
+use crate::playback::{PlaybackCommand, PlaybackStatus};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +44,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/guides.js", get(serve_guides))
         .route("/api/stream", get(sse_stream))
         .route("/api/history", get(get_history))
+        .route("/api/replay", get(replay_trace).post(control_replay))
         .route("/api/snapshot", get(get_snapshot))
         .route("/api/health", get(get_health))
         .route("/api/lan", get(get_lan))
@@ -159,10 +161,37 @@ async fn sse_stream(
             std::future::pending::<()>().await;
         }
     }))
-    .keep_alive(KeepAlive::default())
+    .keep_alive(KeepAlive::default().interval(Duration::from_secs(5)))
 }
 
-async fn get_history(State(state): State<Arc<AppState>>) -> Json<Value> {
+async fn replay_trace(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<(i64, f64)>>, StatusCode> {
+    let inner = state.inner.read().expect("state lock");
+    let player = inner.playback.as_ref().ok_or(StatusCode::CONFLICT)?;
+    Ok(Json(player.trace()))
+}
+
+async fn control_replay(
+    State(state): State<Arc<AppState>>,
+    Json(command): Json<PlaybackCommand>,
+) -> Result<Json<PlaybackStatus>, StatusCode> {
+    let mut inner = state.inner.write().expect("state lock");
+    let player = inner.playback.as_ref().ok_or(StatusCode::CONFLICT)?;
+    if command
+        .position_ms
+        .is_some_and(|p| !(0..player.status.duration_ms).contains(&p))
+        || command.speed.is_some_and(|s| !(0.125..=16.0).contains(&s))
+        || (command.paused.is_none() && command.position_ms.is_none() && command.speed.is_none())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    inner.advance_replay(std::time::Instant::now(), Some(command));
+    state.replay_changed.notify_one();
+    Ok(Json(inner.playback.as_ref().expect("active replay").status))
+}
+
+async fn get_history(State(state): State<Arc<AppState>>) -> Json<Vec<HistoryPoint>> {
     let hist = state
         .inner
         .read()
@@ -171,12 +200,11 @@ async fn get_history(State(state): State<Arc<AppState>>) -> Json<Value> {
         .iter()
         .cloned()
         .collect::<Vec<_>>();
-    Json(json!(hist))
+    Json(hist)
 }
 
-async fn get_snapshot(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let snap = state.build_snapshot();
-    Json(serde_json::to_value(snap).unwrap_or(Value::Null))
+async fn get_snapshot(State(state): State<Arc<AppState>>) -> Json<Snapshot> {
+    Json(state.build_snapshot())
 }
 
 async fn get_health(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -221,7 +249,7 @@ async fn get_lan(State(state): State<Arc<AppState>>, ext: axum::http::Extensions
     }))
 }
 
-async fn get_flights(State(state): State<Arc<AppState>>) -> Json<Value> {
+async fn get_flights(State(state): State<Arc<AppState>>) -> Json<Vec<FlightRecord>> {
     let list = state
         .inner
         .read()
@@ -229,7 +257,7 @@ async fn get_flights(State(state): State<Arc<AppState>>) -> Json<Value> {
         .flight_store
         .list()
         .to_vec();
-    Json(json!(list))
+    Json(list)
 }
 
 async fn post_flight(
@@ -294,21 +322,38 @@ async fn record_status(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 async fn record_export(State(state): State<Arc<AppState>>) -> Response {
-    let inner = state.inner.read().expect("state lock");
-    if inner.recorder.frame_count() == 0 {
+    // Clone only frame handles under the read lock. Bound concurrent exports,
+    // including jobs whose client disconnected during serialization or sanitization.
+    let Ok(slot) = state.export_slots.clone().try_acquire_owned() else {
         return (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": "The recorder has not captured any frames." })),
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error":"An export is in progress."})),
         )
             .into_response();
-    }
-    let hist: Vec<_> = inner.history.iter().cloned().collect();
-    let flights = inner.flight_store.list().to_vec();
-    let bundle = inner.recorder.export_bundle(&hist, &flights);
-    drop(inner);
-
-    match serde_json::to_string(&bundle) {
-        Ok(body) => (
+    };
+    let (recorder, history, flights) = {
+        let inner = state.inner.read().expect("state lock");
+        if inner.recorder.frame_count() == 0 {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": "The recorder has not captured any frames." })),
+            )
+                .into_response();
+        }
+        (
+            inner.recorder.clone(),
+            inner.history.iter().cloned().collect::<Vec<_>>(),
+            inner.flight_store.list().to_vec(),
+        )
+    };
+    let output = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        serde_json::to_vec(&recorder.export_bundle(&history, &flights))
+    })
+    .await;
+    match output {
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Ok(Ok(body)) => (
             StatusCode::OK,
             [
                 (CONTENT_TYPE, "application/json; charset=utf-8"),
@@ -317,7 +362,7 @@ async fn record_export(State(state): State<Arc<AppState>>) -> Response {
             body,
         )
             .into_response(),
-        Err(e) => (
+        Ok(Err(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),
         )

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use tokio::time::{Instant, sleep};
+use tokio::time::{MissedTickBehavior, sleep};
 
 use crate::recorder::LoadedRecording;
 use crate::state::AppState;
@@ -56,100 +56,62 @@ pub fn spawn_replay_driver(
     speed: f64,
     push_ms: u64,
 ) {
-    let speed = if speed.is_finite() && speed > 0.05 {
-        speed
-    } else {
-        1.0
-    };
-    {
-        let st = Arc::clone(&state);
-        tokio::spawn(async move {
-            let Some(first) = recording.frames.first() else {
-                return;
-            };
-            let rec0 = first.t;
-            let dur = recording.duration_ms();
-            let start_wall = Utc::now().timestamp_millis();
-            let clock = Instant::now();
-            let mut last_position = None;
-
-            {
-                let mut inner = st.inner.write().expect("state lock");
-                let base_shift = start_wall.saturating_sub(rec0);
-                for mut flight in recording.flights.iter().cloned() {
-                    flight.start = flight.start.saturating_add(base_shift);
-                    flight.end = flight.end.map(|end| end.saturating_add(base_shift));
-                    if let Err(e) = inner.flight_store.record(flight) {
-                        tracing::warn!(error = %e, "could not load recorded flight");
-                    }
-                }
+    state.inner.write().expect("state lock").load_replay(
+        recording,
+        speed,
+        Utc::now().timestamp_millis(),
+    );
+    let st = Arc::clone(&state);
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(Duration::from_millis(50));
+        timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            timer.tick().await;
+            let mut inner = st.inner.write().expect("state lock");
+            if inner.playback.as_ref().is_some_and(|p| !p.status.paused) {
+                inner.advance_replay(std::time::Instant::now(), None);
             }
-
-            loop {
-                let elapsed = (clock.elapsed().as_secs_f64() * 1000.0 * speed) as i64;
-                let lap = elapsed / dur;
-                let within = elapsed % dur;
-                let off = start_wall
-                    .saturating_add(((lap * dur) as f64 / speed) as i64)
-                    .saturating_sub(rec0);
-                let index = recording
-                    .frames
-                    .partition_point(|frame| frame.t.saturating_sub(rec0) <= within)
-                    .saturating_sub(1);
-                if last_position != Some((lap, index)) {
-                    let new_lap = last_position.is_none_or(|(previous_lap, _)| previous_lap != lap);
-                    last_position = Some((lap, index));
-                    let shifted = recording.shifted_frame(index, off);
-                    let mut inner = st.inner.write().expect("state lock");
-                    if new_lap {
-                        inner.history = recording
-                            .history
-                            .iter()
-                            .rev()
-                            .filter(|p| p.t < rec0)
-                            .take(crate::state::HISTORY_LEN)
-                            .map(|p| {
-                                let mut shifted = p.clone();
-                                shifted.t = shifted.t.saturating_add(off);
-                                shifted
-                            })
-                            .collect();
-                        inner.history.make_contiguous().reverse();
-                    }
-                    if let Some(h) = &shifted.hist
-                        && inner.history.back().is_none_or(|b| h.t > b.t)
-                    {
-                        inner.history.push_back(h.clone());
-                        while inner.history.len() > crate::state::HISTORY_LEN {
-                            inner.history.pop_front();
-                        }
-                    }
-                    inner.replay_snap = Some(shifted);
-                }
-
-                sleep(Duration::from_millis(120)).await;
-            }
-        });
-    }
+        }
+    });
     spawn_broadcaster(state, push_ms);
 }
 
 fn spawn_broadcaster(state: Arc<AppState>, push_ms: u64) {
-    let interval = Duration::from_millis(push_ms.max(50));
+    let period = Duration::from_millis(push_ms.max(50));
     tokio::spawn(async move {
+        let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut last_key = None;
         loop {
-            sleep(interval).await;
-            let snap = state.build_snapshot();
-            {
-                let mut inner = state.inner.write().expect("state lock");
-                if inner.recorder.is_active() {
-                    inner.recorder.push(snap.clone());
+            let scheduled = tokio::select! {
+                _ = timer.tick() => true,
+                _ = state.replay_changed.notified() => false,
+            };
+            let (snap, publish, record) = {
+                let inner = state.inner.read().expect("state lock");
+                let record = scheduled && inner.recorder.is_active();
+                let key = inner.playback.as_ref().map(|p| {
+                    let s = p.status;
+                    (s.epoch, s.frame, s.revision)
+                });
+                let publish = state.tx.receiver_count() > 0 && (key.is_none() || key != last_key);
+                // A new subscriber receives its own initial snapshot immediately.
+                // Do not resend a stationary frame when the first viewer joins.
+                last_key = key;
+                if !publish && !record {
+                    continue;
                 }
+                (
+                    state.snapshot_from(&inner, Utc::now().timestamp_millis()),
+                    publish,
+                    record,
+                )
+            };
+            if publish && let Ok(json) = serde_json::to_string(&snap) {
+                let _ = state.tx.send(Arc::from(json));
             }
-            if state.tx.receiver_count() > 0
-                && let Ok(json) = serde_json::to_string(&snap)
-            {
-                let _ = state.tx.send(json);
+            if record {
+                state.inner.write().expect("state lock").recorder.push(snap);
             }
         }
     });

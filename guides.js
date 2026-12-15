@@ -79,6 +79,8 @@ window.HUD_GUIDES = {
       steps: [
         'Start recording in the Rust Web HUD, reproduce the issue, then stop and download the JSON. Keep the tested model tag and runtime settings with the recording.',
         'Inspect the capture with replay-info or open it in replay mode. The bundled demo is also a recording and represents the machine it was captured on.',
+        'Select Peak to pause on the fastest sampled decode frame. Drag to seek or use the arrow keys. Playback changes apply to everyone watching that Rust server.',
+        'Use Compare benchmarks in Test Flight to compare two saved runs. Inspect prompt lengths, settings and sensor coverage before interpreting differences.',
         'Review files before sharing. Export masks usernames in common home directory paths. Recordings can still reveal hardware, model names and telemetry.'
       ],
       command: 'ollama-hud replay-info capture.json\nollama-hud --open --replay capture.json --replay-speed 0.5',
@@ -179,6 +181,8 @@ window.HUD_GUIDES = {
       steps: [
         '在 Rust 版网页仪表盘启动录制，复现问题，随后停止并下载 JSON。将模型标签和运行设置随录制一起保留。',
         '使用 replay-info 检查录制文件，或开启回放模式。内置演示同样来自录制，反映的是录制时所用机器的状态。',
+        '点击峰值停在采样解码速度最高的一帧。拖动时间轴或用方向键定位。Rust 服务的所有观看者共用同一进度。',
+        '在试飞面板选两条记录进行对比。先核对输入长度、运行设置和功耗传感器覆盖范围，再分析差异。',
         '分享前请检查导出文件。导出会遮蔽常见用户主目录路径中的用户名。文件仍可能包含硬件、模型名称和遥测数据。'
       ],
       command: 'ollama-hud replay-info capture.json\nollama-hud --open --replay capture.json --replay-speed 0.5',

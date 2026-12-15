@@ -111,6 +111,7 @@ pub struct EngineState {
     pub recorder: FlightRecorder,
     pub flight_store: FlightStore,
     pub replay_snap: Option<Snapshot>,
+    pub playback: Option<crate::playback::Playback>,
 }
 
 impl EngineState {
@@ -132,6 +133,7 @@ impl EngineState {
             recorder: FlightRecorder::new(MAX_RECORD_FRAMES),
             flight_store,
             replay_snap: None,
+            playback: None,
         }
     }
 
@@ -291,7 +293,9 @@ impl EngineState {
 
 pub struct AppState {
     pub inner: Arc<RwLock<EngineState>>,
-    pub tx: broadcast::Sender<String>,
+    pub tx: broadcast::Sender<Arc<str>>,
+    pub replay_changed: tokio::sync::Notify,
+    pub export_slots: Arc<tokio::sync::Semaphore>,
     pub http: reqwest::Client,
     pub ollama_url: String,
     pub ollama_local: bool,
@@ -335,6 +339,8 @@ impl AppState {
         Arc::new(Self {
             inner: Arc::new(RwLock::new(EngineState::new(flight_store))),
             tx,
+            replay_changed: tokio::sync::Notify::new(),
+            export_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             http,
             ollama_url,
             ollama_local,
@@ -351,10 +357,13 @@ impl AppState {
     pub fn build_snapshot(&self) -> Snapshot {
         let now = Utc::now().timestamp_millis();
         let st = self.inner.read().expect("state lock");
+        self.snapshot_from(&st, now)
+    }
 
+    pub(crate) fn snapshot_from(&self, st: &EngineState, now: i64) -> Snapshot {
         if let Some(replay) = &st.replay_snap {
             let mut s = replay.clone();
-            s.engine = Some(self.engine_meta(&st, now));
+            s.engine = Some(self.engine_meta(st, now));
             return s;
         }
 
@@ -430,7 +439,7 @@ impl AppState {
                 LogStatus::default()
             },
             hist: st.history.back().cloned(),
-            engine: Some(self.engine_meta(&st, now)),
+            engine: Some(self.engine_meta(st, now)),
         }
     }
 
@@ -441,6 +450,7 @@ impl AppState {
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             replay: self.replay_mode,
+            playback: st.playback.as_ref().map(|p| p.status),
             recording: st.recorder.status(now),
         }
     }

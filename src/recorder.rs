@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -53,11 +53,11 @@ pub struct RecordingFile {
     pub flights: Vec<FlightRecord>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FlightRecorder {
     active: bool,
     started_at: Option<i64>,
-    frames: Vec<Snapshot>,
+    frames: Vec<Arc<Snapshot>>,
     max_frames: usize,
 }
 
@@ -103,7 +103,7 @@ impl FlightRecorder {
             return;
         }
         if self.frames.len() < self.max_frames {
-            self.frames.push(snap);
+            self.frames.push(Arc::new(snap));
         }
         if self.frames.len() >= self.max_frames {
             self.stop();
@@ -154,7 +154,7 @@ impl FlightRecorder {
 
         let mut out_frames = Vec::with_capacity(self.frames.len());
         for snap in &self.frames {
-            let mut v = serde_json::to_value(snap).unwrap_or(Value::Null);
+            let mut v = serde_json::to_value(snap.as_ref()).unwrap_or(Value::Null);
             sanitize_value(&mut v);
             if let Some(obj) = v.as_object_mut() {
                 if let Some(Value::Array(models)) = obj.get_mut("models") {

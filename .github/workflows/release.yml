@@ -52,7 +52,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/${{ matrix.bin }} dist/
-          cp start-cockpit.sh README.md README.zh-CN.md LICENSE dist/
+          cp start-cockpit.sh PERF.md README.md README.zh-CN.md LICENSE dist/
           cp -r demo docs dist/
           tar -czf ollama-hud-${{ matrix.target }}.tar.gz -C dist .
 
@@ -62,7 +62,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/${{ matrix.target }}/release/${{ matrix.bin }} dist/
-          Copy-Item Start-Cockpit.cmd, README.md, README.zh-CN.md, LICENSE dist/
+          Copy-Item Start-Cockpit.cmd, Start-Replay.cmd, PERF.md, README.md, README.zh-CN.md, LICENSE dist/
           Copy-Item demo, docs dist/ -Recurse
           Compress-Archive -Path dist/* -DestinationPath ollama-hud-${{ matrix.target }}.zip
 

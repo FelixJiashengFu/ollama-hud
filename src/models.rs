@@ -340,6 +340,8 @@ pub struct EngineMeta {
     pub os: String,
     pub arch: String,
     pub replay: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback: Option<crate::playback::PlaybackStatus>,
     pub recording: RecorderStatus,
 }
 
