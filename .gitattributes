@@ -3,3 +3,18 @@
 *.ps1 text eol=crlf
 *.sh text eol=lf
 *.png binary
+# Keep the replay measurement byte-identical to its SHA-256 manifest on every OS.
+docs/benchmarks/rtx2080-ab.csv -text
+docs/benchmarks/rtx2080-ab.json -text
+docs/benchmarks/rtx2080-input.csv -text
+docs/benchmarks/rtx2080-input.json -text
+docs/benchmarks/rtx2080-format.csv -text
+docs/benchmarks/rtx2080-format.json -text
+docs/benchmarks/rtx2080-edits.csv -text
+docs/benchmarks/rtx2080-edits.json -text
+docs/benchmarks/rtx2080-rejected.csv -text
+docs/benchmarks/rtx2080-rejected.json -text
+demo/draft-flights.json -text
+docs/benchmarks/windows-lab-v1.zip binary
+# RFC 4180 CSV records carry CRLF, including in the checked-in byte streams.
+docs/benchmarks/rtx2080-*.csv whitespace=trailing-space,space-before-tab,cr-at-eol

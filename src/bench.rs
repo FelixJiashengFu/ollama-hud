@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -10,6 +11,7 @@ use tokio::time::sleep;
 use crate::cli::{BenchArgs, ThinkMode, parse_ollama_host};
 use crate::generate::read_generate_stream;
 use crate::models::FlightRecord;
+use crate::request::Capture;
 
 struct PresetSpec {
     name: &'static str,
@@ -107,6 +109,7 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
         Some(m) => m,
         None => auto_pick_model(&client, &base).await?,
     };
+    let quantization = tag_quantization(&client, &base, &model).await;
 
     println!("╔══════════════════════════════════════════════════════════════════════════════╗");
     println!("║  ◆ OLLAMA HUD · AUTOMATED TEST FLIGHT BENCHMARK (Rust Native)               ║");
@@ -138,7 +141,7 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
             print!("  [{:<7} #{iter}] flying...", preset.name);
             let _ = std::io::stdout().flush();
 
-            let rec = run_single_flight(
+            let mut rec = run_single_flight(
                 &client,
                 &base,
                 &model,
@@ -147,8 +150,10 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
                 args.ctx,
                 args.think,
                 args.cold,
+                args.log.as_deref(),
             )
             .await?;
+            rec.quantization.clone_from(&quantization);
 
             println!(
                 "  TTFT {:>5} s | PP {:>6} tok/s | TG {:>6} tok/s | Load {:>5} s | {}/{} tok",
@@ -160,6 +165,21 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
                     .map_or_else(|| "—".into(), |n| n.to_string()),
                 rec.decoded.map_or_else(|| "—".into(), |n| n.to_string()),
             );
+            if let Some(d) = &rec.drafts {
+                let counts = d
+                    .accepted
+                    .zip(d.generated)
+                    .map_or_else(|| "N/A".to_owned(), |(a, g)| format!("{a}/{g}"));
+                let pct = d
+                    .acceptance
+                    .map_or_else(|| "N/A".to_owned(), |r| format!("{:.2}%", 100.0 * r));
+                println!(
+                    "    Drafts {counts} accepted/proposed · {pct} · {} · {} · request {}",
+                    d.status,
+                    d.source,
+                    rec.request_id.as_deref().unwrap_or("N/A")
+                );
+            }
             runs.push(BenchRun {
                 preset: preset.name.to_string(),
                 iteration: iter,
@@ -203,33 +223,110 @@ pub async fn run_bench(args: BenchArgs) -> Result<()> {
         println!("  Saved JSON report -> {}", json_path.display());
     }
     if let Some(csv_path) = args.csv {
-        let mut csv = String::from(
-            "preset,iteration,model,prompt_tokens,decoded_tokens,ttft_s,pp_tps,tg_tps,tpot_ms,load_s,total_s,cold\n",
-        );
-        for r in &summary.runs {
-            let rec = &r.record;
-            csv.push_str(&format!(
-                "{},{},\"{}\",{},{},{},{},{},{},{},{},{}\n",
-                r.preset,
-                r.iteration,
-                model.replace('"', "\"\""),
-                rec.prompt_tokens
-                    .map_or_else(String::new, |n| n.to_string()),
-                rec.decoded.map_or_else(String::new, |n| n.to_string()),
-                format_measurement(rec.ttft, 4, ""),
-                format_measurement(rec.pp_rate, 2, ""),
-                format_measurement(rec.tg_rate, 2, ""),
-                format_measurement(rec.tpot_ms, 2, ""),
-                format_measurement(rec.load, 4, ""),
-                format_measurement(rec.total, 4, ""),
-                u8::from(rec.cold)
-            ));
-        }
-        std::fs::write(&csv_path, csv)?;
+        std::fs::write(&csv_path, bench_csv(&summary.runs))?;
         println!("  Saved CSV report  -> {}", csv_path.display());
     }
 
     Ok(())
+}
+
+fn bench_csv(runs: &[BenchRun]) -> String {
+    fn field(s: Option<&str>) -> String {
+        let Some(s) = s else { return String::new() };
+        let prefix = if s.trim_start().starts_with(['=', '+', '-', '@']) {
+            "'"
+        } else {
+            ""
+        };
+        format!("\"{prefix}{}\"", s.replace('"', "\"\""))
+    }
+    fn number(n: Option<impl ToString>) -> String {
+        n.map(|n| n.to_string()).unwrap_or_default()
+    }
+    let mut csv = String::from(concat!(
+        "preset,iteration,model,prompt_tokens,decoded_tokens,ttft_s,pp_tps,tg_tps,tpot_ms,load_s,total_s,cold,",
+        "request_id,runner_port,task_id,slot_id,quantization,ctx,cached_tokens,prefill_ms,decode_ms,wall_ms,",
+        "speculative,draft_status,draft_source,draft_confidence,draft_generated,draft_accepted,draft_rejected,",
+        "acceptance_pct,rejection_pct,contribution_pct,verification_steps,mean_accepted_length,",
+        "attempts,generated_sequences,accepted_sequences,draft_ms,accept_ms,done_reason,start_ms,end_ms\n"
+    ));
+    for r in runs {
+        let rec = &r.record;
+        let d = rec.drafts.as_ref();
+        let pct = |n: Option<f64>| format_measurement(n.map(|x| x * 100.0), 6, "");
+        let row = [
+            r.preset.clone(),
+            r.iteration.to_string(),
+            field(rec.model.as_deref()),
+            number(rec.prompt_tokens),
+            number(rec.decoded),
+            format_measurement(rec.ttft, 4, ""),
+            format_measurement(rec.pp_rate, 2, ""),
+            format_measurement(rec.tg_rate, 2, ""),
+            format_measurement(rec.tpot_ms, 2, ""),
+            format_measurement(rec.load, 4, ""),
+            format_measurement(rec.total, 4, ""),
+            u8::from(rec.cold).to_string(),
+            field(rec.request_id.as_deref()),
+            number(rec.port),
+            number(d.and_then(|d| d.task_id)),
+            number(d.and_then(|d| d.slot_id)),
+            field(rec.quantization.as_deref()),
+            number(rec.ctx),
+            number(rec.cached),
+            number(rec.prefill_ms),
+            number(rec.decode_ms),
+            number(rec.wall_ms),
+            field(rec.speculative.as_deref()),
+            field(d.map(|d| d.status.as_str())),
+            field(d.map(|d| d.source.as_str())),
+            field(d.map(|d| d.confidence.as_str())),
+            number(d.and_then(|d| d.generated)),
+            number(d.and_then(|d| d.accepted)),
+            number(d.and_then(|d| d.rejected)),
+            pct(d.and_then(|d| d.acceptance)),
+            pct(d.and_then(|d| d.rejection)),
+            pct(d.and_then(|d| d.contribution)),
+            number(d.and_then(|d| d.verification_steps)),
+            number(d.and_then(|d| d.mean_accepted_length)),
+            number(d.and_then(|d| d.attempts)),
+            number(d.and_then(|d| d.generated_sequences)),
+            number(d.and_then(|d| d.accepted_sequences)),
+            number(d.and_then(|d| d.draft_ms)),
+            number(d.and_then(|d| d.accept_ms)),
+            field(rec.done_reason.as_deref()),
+            rec.start.to_string(),
+            number(rec.end),
+        ];
+        csv.push_str(&row.join(","));
+        csv.push('\n');
+    }
+    csv
+}
+
+async fn tag_quantization(client: &reqwest::Client, base: &str, model: &str) -> Option<String> {
+    let tags = client
+        .get(format!("{base}/api/tags"))
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<Value>()
+        .await
+        .ok()?;
+    let latest = format!("{model}:latest");
+    let entry = tags["models"].as_array()?.iter().find(|row| {
+        row.get("name")
+            .or_else(|| row.get("model"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| s == model || s == latest)
+    })?;
+    entry
+        .pointer("/details/quantization_level")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 fn format_measurement(value: Option<f64>, decimals: usize, missing: &str) -> String {
@@ -312,6 +409,7 @@ async fn run_single_flight(
     ctx: Option<u32>,
     think: ThinkMode,
     cold: bool,
+    log: Option<&Path>,
 ) -> Result<FlightRecord> {
     let mut options = json!({ "num_predict": max_tokens });
     if let Some(c) = ctx {
@@ -329,6 +427,7 @@ async fn run_single_flight(
         ThinkMode::Auto => {}
     }
 
+    let capture = Capture::start(base, log, None);
     let start_wall = Utc::now().timestamp_millis();
     let t0 = Instant::now();
     let resp = client
@@ -344,8 +443,17 @@ async fn run_single_flight(
     );
 
     let (f, t_first) = read_generate_stream(resp.bytes_stream(), t0, |_| Ok(())).await?;
+    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let end = Utc::now().timestamp_millis();
+    let evidence = capture.finish_record(&f);
     let ns = 1_000_000_000.0;
     let prompt_tokens = f.get("prompt_eval_count").and_then(Value::as_u64);
+    let cached = f.get("prompt_eval_cached_count").and_then(Value::as_u64);
+    // Ollama's prompt_eval_count includes reused input. Only uncached
+    // tokens constitute prefill work; an unknown cache count stays unknown.
+    let processed = prompt_tokens
+        .zip(cached)
+        .and_then(|(n, c)| n.checked_sub(c));
     let decoded = f.get("eval_count").and_then(Value::as_u64);
     let pp_dur = f.get("prompt_eval_duration").and_then(|v| v.as_f64());
     let eval_dur = f.get("eval_duration").and_then(|v| v.as_f64());
@@ -354,7 +462,15 @@ async fn run_single_flight(
 
     Ok(FlightRecord {
         start: start_wall,
-        end: Some(Utc::now().timestamp_millis()),
+        end: Some(end),
+        request_id: Some(evidence.request_id),
+        port: evidence.runner_port,
+        speculative: evidence.speculative,
+        drafts: Some(evidence.drafts),
+        cached,
+        prefill_ms: pp_dur.map(|n| n / 1_000_000.0),
+        decode_ms: eval_dur.map(|n| n / 1_000_000.0),
+        wall_ms: Some(wall_ms),
         src: "test".to_string(),
         model: Some(model.to_string()),
         cold,
@@ -367,7 +483,7 @@ async fn run_single_flight(
         prompt_tokens,
         decoded,
         ttft: t_first.map(|d| d.as_secs_f64()),
-        pp_rate: prompt_tokens
+        pp_rate: processed
             .zip(pp_dur)
             .filter(|&(_, d)| d > 0.0)
             .map(|(count, d)| count as f64 / (d / ns)),
@@ -390,6 +506,7 @@ async fn run_single_flight(
             .map(ToString::to_string),
         truncated: false,
         trunc_checked: false,
+        ..Default::default()
     })
 }
 

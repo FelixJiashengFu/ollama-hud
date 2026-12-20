@@ -266,83 +266,156 @@ async fn poll_loaded_models(state: Arc<AppState>) {
     }
 }
 
-pub async fn poll_runner(state: Arc<AppState>, pid: u32, port: u16) {
-    let base = format!("http://127.0.0.1:{port}");
-
-    if let Ok(props) = fetch_json(&state.http, &format!("{base}/props"), 3000).await {
-        let slim_props = json!({
-            "n_ctx": props.pointer("/default_generation_settings/n_ctx").cloned().unwrap_or(Value::Null),
-            "total_slots": props.get("total_slots").cloned().unwrap_or(Value::Null),
-            "model_ftype": props.get("model_ftype").cloned().unwrap_or(Value::Null),
-            "modalities": props.get("modalities").cloned().unwrap_or(Value::Null),
-            "chat_format": props.pointer("/default_generation_settings/params/chat_format").cloned().unwrap_or(Value::Null),
+/// Bind before spawning, not on the first response. A fresh task with the
+/// same PID and port must not accept a late reply from an older poller.
+pub fn poll_runner(
+    state: Arc<AppState>,
+    pid: u32,
+    port: u16,
+) -> impl Future<Output = ()> + Send + 'static {
+    let target = state
+        .inner
+        .read()
+        .expect("state lock")
+        .runners
+        .get(&pid)
+        .filter(|r| r.port == port)
+        .map(|r| PollTarget {
+            pid,
+            port,
+            generation: Arc::clone(&r.generation),
         });
-        let mut inner = state.inner.write().expect("state lock");
-        if let Some(r) = inner.runners.get_mut(&pid)
-            && r.port == port
-        {
-            r.props = Some(slim_props);
+    async move {
+        if let Some(target) = target {
+            let base = format!("http://127.0.0.1:{port}");
+            let metadata = target.metadata(&state, &base);
+            let slots = target.slots(&state, &base);
+            tokio::pin!(slots);
+            tokio::select! {
+                _ = &mut slots => {},
+                _ = metadata => slots.await,
+            }
         }
     }
+}
 
-    if let Ok(models) = fetch_json(&state.http, &format!("{base}/v1/models"), 3000).await
-        && let Some(meta) = models.pointer("/data/0/meta").cloned()
-    {
-        let mut inner = state.inner.write().expect("state lock");
-        if let Some(r) = inner.runners.get_mut(&pid)
-            && r.port == port
-        {
-            r.meta = Some(meta);
-        }
+struct PollTarget {
+    pid: u32,
+    port: u16,
+    generation: Arc<()>,
+}
+
+impl PollTarget {
+    fn matches(&self, r: &RunnerTrack) -> bool {
+        r.port == self.port && Arc::ptr_eq(&self.generation, &r.generation)
     }
 
-    loop {
-        let alive = {
-            let inner = state.inner.read().expect("state lock");
-            inner.runners.get(&pid).is_some_and(|r| r.port == port)
-        };
-        if !alive {
-            break;
-        }
+    // Process discovery can precede the local HTTP listener by several seconds.
+    // Retry missing headers without stalling the high-frequency slot stream.
+    async fn metadata(&self, state: &AppState, base: &str) {
+        for delay in [0, 1, 2, 4, 8, 16, 30, 60] {
+            if delay > 0 {
+                sleep(Duration::from_secs(delay)).await;
+            }
+            let (need_props, need_meta) = {
+                let inner = state.inner.read().expect("state lock");
+                let Some(r) = inner.runners.get(&self.pid).filter(|r| self.matches(r)) else {
+                    return;
+                };
+                (r.props.is_none(), r.meta.is_none())
+            };
+            if !need_props && !need_meta {
+                return;
+            }
+            if need_props
+                && let Ok(props) = fetch_json(&state.http, &format!("{base}/props"), 3000).await
+                && props.is_object()
+                && props.get("error").is_none()
+            {
+                let slim_props = json!({
+                    "n_ctx": props.pointer("/default_generation_settings/n_ctx").cloned().unwrap_or(Value::Null),
+                    "total_slots": props.get("total_slots").cloned().unwrap_or(Value::Null),
+                    "model_ftype": props.get("model_ftype").cloned().unwrap_or(Value::Null),
+                    "modalities": props.get("modalities").cloned().unwrap_or(Value::Null),
+                    "chat_format": props.pointer("/default_generation_settings/params/chat_format").cloned().unwrap_or(Value::Null),
+                });
 
-        let slots = fetch_json(&state.http, &format!("{base}/slots"), 1500).await;
-        match slots.as_ref().ok().and_then(Value::as_array) {
-            Some(slots)
-                if slots
-                    .iter()
-                    .all(|s| s.get("is_processing").is_some_and(Value::is_boolean)) =>
+                let mut inner = state.inner.write().expect("state lock");
+                let Some(r) = inner.runners.get_mut(&self.pid).filter(|r| self.matches(r)) else {
+                    return;
+                };
+                r.props = Some(slim_props);
+            }
+            if need_meta
+                && let Ok(models) =
+                    fetch_json(&state.http, &format!("{base}/v1/models"), 3000).await
+                && let Some(meta) = models
+                    .pointer("/data/0/meta")
+                    .filter(|v| v.is_object())
+                    .cloned()
             {
                 let mut inner = state.inner.write().expect("state lock");
-                let now = Utc::now().timestamp_millis();
-                let energy_now = inner.energy.snapshot_at(now);
-                let finished_sortie = if let Some(r) = inner.runners.get_mut(&pid)
-                    && r.port == port
-                {
-                    r.slot_ok = true;
-                    update_slot(r, slots, now, energy_now.gpu_j, energy_now.cpu_j)
-                } else {
-                    None
+                let Some(r) = inner.runners.get_mut(&self.pid).filter(|r| self.matches(r)) else {
+                    return;
                 };
-                if let Some(rec) = finished_sortie {
-                    inner.push_sortie(rec);
-                }
+                r.meta = Some(meta);
             }
-            _ => {
-                let mut inner = state.inner.write().expect("state lock");
-                if let Some(r) = inner.runners.get_mut(&pid)
-                    && r.port == port
+        }
+    }
+
+    async fn slots(&self, state: &AppState, base: &str) {
+        let pid = self.pid;
+        loop {
+            let alive = {
+                let inner = state.inner.read().expect("state lock");
+                inner.runners.get(&pid).is_some_and(|r| self.matches(r))
+            };
+            if !alive {
+                break;
+            }
+
+            let slots = fetch_json(&state.http, &format!("{base}/slots"), 1500).await;
+            match slots.as_ref().ok().and_then(Value::as_array) {
+                Some(slots)
+                    if slots
+                        .iter()
+                        .all(|s| s.get("is_processing").is_some_and(Value::is_boolean)) =>
                 {
-                    r.slot_ok = false;
-                    r.processing = false;
-                    r.phase = "idle".to_string();
-                    r.rate = 0.0;
-                    if let Some(sortie) = r.sortie.as_mut() {
-                        sortie.partial = true;
+                    let mut inner = state.inner.write().expect("state lock");
+                    let now = Utc::now().timestamp_millis();
+                    let energy_now = inner.energy.snapshot_at(now);
+                    let finished_sortie = if let Some(r) = inner.runners.get_mut(&pid)
+                        && self.matches(r)
+                    {
+                        r.slot_ok = true;
+                        update_slot(r, slots, now, energy_now.gpu_j, energy_now.cpu_j)
+                    } else {
+                        None
+                    };
+                    if let Some(rec) = finished_sortie {
+                        inner.push_sortie(rec);
+                    }
+                }
+                _ => {
+                    let mut inner = state.inner.write().expect("state lock");
+                    if let Some(r) = inner.runners.get_mut(&pid)
+                        && self.matches(r)
+                    {
+                        r.slot_ok = false;
+                        r.slot_count = None;
+                        r.slot_speculative = None;
+                        r.params = None;
+                        r.processing = false;
+                        r.phase = "idle".to_string();
+                        r.rate = 0.0;
+                        if let Some(sortie) = r.sortie.as_mut() {
+                            sortie.partial = true;
+                        }
                     }
                 }
             }
+            sleep(Duration::from_millis(SLOT_POLL_MS)).await;
         }
-        sleep(Duration::from_millis(SLOT_POLL_MS)).await;
     }
 }
 
@@ -401,6 +474,11 @@ fn end_sortie(
         src: "runner".to_string(),
         port: r.port,
         task_id: so.task_id,
+        slot_id: so.slot_id,
+        drafts: Some(crate::drafts::DraftStats::missing(
+            "unavailable",
+            "no_matching_task",
+        )),
         start: so.t0,
         end: now,
         prompt_tokens: r.prompt_tokens,
@@ -439,9 +517,16 @@ fn slot_decoded(slot: &Value) -> Option<u64> {
 }
 
 fn same_task(sortie: &ActiveSortie, slot: &Value) -> bool {
+    let slot_id = slot.get("id").and_then(Value::as_i64);
+    if sortie.slot_id.zip(slot_id).is_some_and(|(a, b)| a != b) {
+        return false;
+    }
     match (sortie.task_id, slot_task_id(slot)) {
         (Some(previous), Some(current)) => previous == current,
-        _ => sortie.slot_id == slot.get("id").and_then(Value::as_i64),
+        (None, None) => sortie.slot_id.is_some() && sortie.slot_id == slot_id,
+        // Never carry an earlier task ID through a slot that stopped
+        // identifying the request, even if the slot number stayed the same.
+        _ => false,
     }
 }
 
@@ -452,6 +537,15 @@ fn update_slot(
     gpu_j: f64,
     cpu_j: Option<f64>,
 ) -> Option<SortieRecord> {
+    r.slot_count = (!slots.is_empty()).then_some(slots.len());
+    r.slot_speculative = slots
+        .first()
+        .and_then(|s| s.get("speculative")?.as_bool())
+        .filter(|&flag| {
+            slots
+                .iter()
+                .all(|s| s.get("speculative").and_then(Value::as_bool) == Some(flag))
+        });
     let active = || {
         slots
             .iter()
@@ -467,7 +561,7 @@ fn update_slot(
     {
         let final_decoded = slots
             .iter()
-            .find(|slot| so.task_id.is_some() && so.task_id == slot_task_id(slot))
+            .find(|slot| so.task_id.is_some() && same_task(so, slot))
             .and_then(slot_decoded);
         finished = end_sortie(r, now, gpu_j, cpu_j);
         if let (Some(rec), Some(decoded)) = (&mut finished, final_decoded) {
@@ -500,6 +594,9 @@ fn update_slot(
             "n_keep": p.get("n_keep"),
             "reasoning_format": p.get("reasoning_format"),
             "seed": p.get("seed"),
+            "speculative": s.get("speculative").and_then(Value::as_bool),
+            "speculative_types": p.get("speculative.types").and_then(Value::as_str)
+                .filter(|s|s.len()<=128 && s.bytes().all(|b|b.is_ascii_alphanumeric() || b",-_".contains(&b))),
         })
     });
 
@@ -583,6 +680,103 @@ mod tests {
     }
 
     #[test]
+    fn slot_evidence_requires_a_complete_consistent_sample() {
+        let mut runner = RunnerTrack::new(1001, 6000, String::new());
+        let on = json!({"speculative":true,"is_processing":false});
+        let off = json!({"speculative":false,"is_processing":false});
+        let missing = json!({"is_processing":false});
+        for (values, expected) in [
+            (vec![on.clone(), on.clone()], Some(true)),
+            (vec![on.clone(), off.clone()], None),
+            (vec![off.clone()], Some(false)),
+            (vec![off, missing], None),
+            (vec![], None),
+        ] {
+            update_slot(&mut runner, &values, 1000, 0., None);
+            assert_eq!(
+                runner.slot_count,
+                (!values.is_empty()).then_some(values.len())
+            );
+            assert_eq!(runner.slot_speculative, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn late_runner_headers_retry_without_blocking_slots_or_following_a_reused_port() {
+        use axum::{Json, Router, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let n = Arc::clone(&calls);
+        let api = Router::new()
+            .route(
+                "/slots",
+                get(|| async {
+                    Json(json!([{"is_processing":false,"speculative":true,"n_ctx":2048}]))
+                }),
+            )
+            .route(
+                "/props",
+                get(move || async move {
+                    if n.fetch_add(1, Ordering::Relaxed) == 0 {
+                        Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
+                    } else {
+                        Ok(Json(json!({"total_slots":1})))
+                    }
+                }),
+            )
+            .route(
+                "/v1/models",
+                get(|| async { Json(json!({"data":[{"meta":{"vocab":100}}]})) }),
+            );
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            axum::serve(socket, api).await.unwrap();
+        });
+        let state = AppState::new(
+            "http://127.0.0.1:11434".into(),
+            Default::default(),
+            false,
+            String::new(),
+            String::new(),
+            false,
+            crate::storage::FlightStore::in_memory(),
+        );
+        let runner = || RunnerTrack::new(7, port, String::new());
+        state.inner.write().unwrap().runners.insert(7, runner());
+        let poll = tokio::spawn(poll_runner(Arc::clone(&state), 7, port));
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                {
+                    let inner = state.inner.read().unwrap();
+                    let r = &inner.runners[&7];
+                    if r.slot_ok
+                        && r.meta.is_some()
+                        && let Some(props) = &r.props
+                    {
+                        assert_eq!(r.slot_speculative, Some(true));
+                        assert_eq!(props["total_slots"], 1);
+                        break;
+                    }
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        state.inner.write().unwrap().runners.insert(7, runner());
+        tokio::time::timeout(Duration::from_secs(4), poll)
+            .await
+            .unwrap()
+            .unwrap();
+        let snap = state.build_snapshot();
+        assert!(!snap.runners[0].slot_ok);
+        assert!(snap.runners[0].slot_speculative.is_none());
+        server.abort();
+    }
+
+    #[test]
     fn follows_one_slot_even_when_slots_reorder() {
         let mut runner = RunnerTrack::new(1001, 6000, String::new());
         assert!(update_slot(&mut runner, &[slot(0, 41, true, 0, 20)], 1000, 50.0, None).is_none());
@@ -615,6 +809,71 @@ mod tests {
         );
         assert!(!runner.processing);
         assert_eq!(runner.ctx_used, 0);
+    }
+
+    #[test]
+    fn lost_task_id_or_changed_slot_cannot_inherit_an_active_draft_measurement() {
+        let mut runner = RunnerTrack::new(1001, 6000, String::new());
+        update_slot(&mut runner, &[slot(0, 41, true, 8, 20)], 1000, 1., None);
+        let finished =
+            update_slot(&mut runner, &[slot(0, -1, true, 2, 5)], 1300, 2., None).unwrap();
+        assert_eq!(finished.task_id, Some(41));
+        assert_eq!(finished.decoded, 8);
+        assert_eq!(runner.sortie.as_ref().unwrap().task_id, None);
+        let anonymous =
+            update_slot(&mut runner, &[slot(0, 42, true, 5, 9)], 1400, 3., None).unwrap();
+        assert_eq!(anonymous.task_id, None);
+        let prior = update_slot(&mut runner, &[slot(1, 42, true, 11, 17)], 1500, 4., None).unwrap();
+        assert_eq!(prior.slot_id, Some(0));
+        assert_eq!(prior.decoded, 5);
+        assert_eq!(runner.sortie.as_ref().unwrap().slot_id, Some(1));
+    }
+
+    #[test]
+    fn terminal_or_cancelled_log_cannot_populate_a_reused_active_slot() {
+        let state = AppState::new(
+            "http://127.0.0.1:11434".into(),
+            "server.log".into(),
+            false,
+            String::new(),
+            String::new(),
+            false,
+            crate::storage::FlightStore::in_memory(),
+        );
+        let mut runner = RunnerTrack::new(1001, 6000, String::new());
+        update_slot(&mut runner, &[slot(0, 41, true, 8, 20)], 1000, 1., None);
+        {
+            let mut inner = state.inner.write().unwrap();
+            inner.runners.insert(1001, runner);
+            inner.log_parser.ingest_chunk("msg=\"starting llama-server\" args=\"--port 6000\"\n\
+                slot operator(): id 0 | task 41 | new prompt, n_ctx_slot = 512, task.n_tokens = 20\n\
+                slot print_timing: id 0 | task 41 | draft acceptance = 1.0 (4 accepted / 4 generated)\n\
+                slot release: id 0 | task 41 | stop processing: n_tokens = 28, truncated = 0\n");
+        }
+        let snap = state.build_snapshot();
+        assert!(snap.runners[0].task.is_none());
+        assert_eq!(
+            snap.runners[0].recent_tasks[0]
+                .drafts
+                .as_ref()
+                .unwrap()
+                .accepted,
+            Some(4)
+        );
+        state.inner.write().unwrap().log_parser.ingest_chunk(
+            "slot operator(): id 0 | task 41 | new prompt, n_ctx_slot = 512, task.n_tokens = 10\n",
+        );
+        let snap = state.build_snapshot();
+        let task = snap.runners[0].task.as_ref().unwrap();
+        assert_eq!(task.prompt_tokens, Some(10));
+        assert_eq!(task.drafts.as_ref().unwrap().accepted, None);
+        state
+            .inner
+            .write()
+            .unwrap()
+            .log_parser
+            .ingest_chunk("cancel task, id_task = 41\n");
+        assert!(state.build_snapshot().runners[0].task.is_none());
     }
 
     #[test]

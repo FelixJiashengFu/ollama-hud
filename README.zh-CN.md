@@ -9,9 +9,76 @@ Ollama 座舱是用 Rust 编写的本地 [Ollama](https://ollama.com/) 推理与
 
 **[独立桌面 App](desktop/README.md#桌面版)** · 支持 macOS、Windows 和 Linux，无需浏览器。[下载桌面版构建](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml)，直接体验离线回放，或连接本机 Ollama。
 
-**v0.4.0 新版** · [下载对应平台的压缩包](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) · [开启并行推理](#并行推理与投机解码) · [复用长提示词](#预热与批量推理) · [复现实测](PERF.md)
+**主分支 v0.5.0** · [浏览器查看真实配对](https://felixjiashengfu.github.io/ollama-hud/#research) · [研究实验室指南](docs/research-lab.md#研究实验室) · [指标与计算方法](docs/lab-methods.md#研究实验室指标手册) · [逐请求草稿归属](docs/draft-telemetry.md#如何核对草稿统计) · [实测与复现](PERF.md)
 
-## Apple M2 实机推理
+## 什么时候开启 N-gram 投机解码？
+
+本次在 RTX 2080 上测试了 Qwen3 8B Q4_K_M。**修改 JSON 的加速比中位数为 2.50×**，两组共 12 份输出全部通过字段校验。自由生成任务的六轮测试都没有提出草稿。另一个指定修改 5% 行的任务接受了所有草稿，但输出达到上限，未通过全文校验。研究实验室分别展示速度、草稿统计和任务质量。
+
+![Windows 实机研究实验室。每个散点来自同一任务的关闭和开启配对。右侧比较不同任务，并保留无候选的计时结果。](docs/views/research-zh.png)
+
+按 **Alt+L** 或点击「研究实验室」。选择散点可核对两次请求的编号、首段输出、解码、前缀复用、质量检查和草稿记录。在线演示只读。要在本机启动实验，请编译当前源码，或使用同一提交的[桌面构建](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml)。[旧版 v0.4.0 下载包](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) 不含研究实验室。
+
+| 任务 | 采纳 / 提出 | 加权采纳率 | 关闭耗时中位数 | 开启耗时中位数 | 配对加速比 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 修改 JSON | 198 / 288 | 68.75% | 746 ms | 300 ms | 2.50× |
+| 修改 Markdown | 126 / 576 | 21.88% | 745 ms | 522 ms | 1.44× |
+| 拼写纠错 | 120 / 576 | 20.83% | 742 ms | 531 ms | 1.40× |
+| 复制原文，截取前缀 | 264 / 1,920 | 13.75% | 1,968 ms | 1,665 ms | 1.18× |
+| 自由生成 | 0 / 0 | N/A | 1,919 ms | 1,842 ms | 1.03× |
+
+环境为 Windows 11、Ollama 0.40.21 和 CUDA。上下文 2,048，输出上限 128，每组预热两次。每项任务做六轮交替配对。加速比先逐轮计算再取中位数，可能与两列耗时中位数的比值不同。无候选时的计时差异不能归因于采纳草稿。复制任务的单轮加速比从 0.49× 到 1.43×，波动较大。[完整 JSON](docs/benchmarks/rtx2080-ab.json) · [逐请求 CSV](docs/benchmarks/rtx2080-ab.csv) · [全部 18 种负载](docs/benchmarks/figures/paired-workloads.svg)
+
+```sh
+cargo build --locked --release
+# 先启动本机 Ollama，再启动网页座舱
+cargo run --locked --release -- serve --open
+# 在另一终端检查后端与已安装模型
+cargo run --locked --release -- lab --catalog
+# 需要相同的本机模型标签。此命令会启动 216 次计时请求和额外预热
+cargo run --locked --release -- lab --config docs/benchmarks/rtx2080-ab.json --output results.json --csv results.csv
+python tests/audit_lab.py results.json --min-per-group 5 --with-csv
+```
+
+实验只使用私有本机进程，不修改常用服务的设置。在「实验历史」里可以排队、暂停、恢复、取消和导出。默认只保存输出摘要与检查结果。自动调优先筛选，再独立复测。模型对比、上下文与 KV、稳定性、能效、诊断和回归页面都以实测值为依据，缺少数据时显示 N/A。
+
+![真实配对请求的时间线，分开标注客户端计时、运行器时长与任务核验。没有时间戳的阶段不会补画。](docs/views/timeline-zh.png)
+
+## 采纳率更高，为什么反而提速更少？
+
+同一份 20 行记录，让 Qwen3 8B 分别改写 0% 到 100% 的行。八档各测六轮，**96 份回答逐字校验全部正确**。修改 20% 时每次采纳 **98/144** 个草稿，采纳率为 68.06%，中位加速比 **2.61×**。修改 60% 时采纳率达到 91.67%，但只有 **44/48** 个草稿，实际加速 **1.39×**。全部修改时没有提案，计时比为 0.997×。
+
+![受控修改八种比例。依次展示每次请求的采纳和拒绝数量、加权采纳率、全部 48 组计时比。](docs/benchmarks/figures/controlled-edits.svg)
+
+[交互查看八档修改比例](https://felixjiashengfu.github.io/ollama-hud/#edits) · [实测 JSON](docs/benchmarks/rtx2080-edits.json) · [CSV](docs/benchmarks/rtx2080-edits.csv)
+
+[查看采纳率实测为 0% 的减速案例](https://felixjiashengfu.github.io/ollama-hud/#rejected)。另一项原生直连实验中，匹配长度为 6，草稿上限为 16。累计提出 18,252 个候选，采纳 0 个，**48 对全部变慢**。每对回答的摘要相同，96 份都未通过严格格式校验。该组使用不同模板和提示词，请在同一配置内比较开关效果。
+
+## 相同的采纳率，时间花在了哪里？
+
+让 Qwen3 8B 在同一段 JSON 前先阅读不同长度的合成记录，固定上下文上限为 8,192。**48 份回答逐字一致，全部通过字段校验**。每次开启投机解码都采纳 33/48 个候选，采纳率始终为 68.75%。实际输入从 105 增至 6,538 个 token 时，端到端中位加速比从 **2.38× 降到 1.14×**。纯解码吞吐比仍在 2.73–2.80× 之间。开启组的预填时间占比中位数从约 20% 增至 92%。
+
+[打开交互式输入长度实验](https://felixjiashengfu.github.io/ollama-hud/#prefill) · [原始 JSON](docs/benchmarks/rtx2080-input.json) · [CSV](docs/benchmarks/rtx2080-input.csv) · [完整实验数据包](docs/benchmarks/windows-lab-v1.zip)
+
+![固定 JSON 编辑目标、四种实际输入长度。纯解码提速接近，整段请求的相对收益随预填成本增加而缩小。](docs/benchmarks/figures/input-cost.svg)
+
+用「输入长度实验 · 8K」复测，或选「仅任务校验全通过的组」检查哪些任务已正确完成。模型库放在其他磁盘时，可用 `ollama-hud lab --models "模型库路径" --catalog` 临时读取，无需更改现有服务的配置。
+
+[实测结果](PERF.md)还包括部分 GPU 卸载的 12B、双槽推理、最高 512 的输出上限、0.6B 的 32,768 上下文和 8B 的五分钟持续测试。[数据说明](docs/benchmarks/README.md)介绍如何在没有 GPU 的电脑上独立复核实验包。
+
+## 先看输出是否正确，再看加速比
+
+在同一份 12 行记录上，Qwen3 8B 会在换行前多加两个空格。原提示词的两项任务共 24 份回答，逐字核对全部失败。明确要求纯文本、LF 换行和行尾不加空格后，**24 份回答全部正确**。复制和单数字修改的配对中位加速比分别为 **5.81× 和 4.87×**。四个提示词的输出上限都是 512。提示词和输出 token 都有变化，不能把提速单独归因于空格。
+
+[查看全部 24 对](https://felixjiashengfu.github.io/ollama-hud/#format) · [JSON](docs/benchmarks/rtx2080-format.json) · [CSV](docs/benchmarks/rtx2080-format.csv) · [对照图](docs/benchmarks/figures/format-control.svg)
+
+本地复测时，在投机解码性能基准测试里选「格式对照 · 输出 512 token」。再切换「仅任务校验全通过的组」，检查哪些任务既正确又快速。
+
+[回放四次真实请求](https://felixjiashengfu.github.io/ollama-hud/?recording=drafts)可查看 Qwen2.5 0.5B 的逐条记录。前三次分别报告 35/35、101/181 和零候选。第四次被取消，草稿计数留空。[下载录制文件](demo/draft-flights.json)。
+
+## 早期 Apple M2 实机推理
+
+以下数据来自 v0.4.0 的历史实验。设备和模型均不同，未与本次 CUDA 结果合并。
 
 4 条独立请求共生成 **384 个 token**。从串行切换到 4 路并发后，整批耗时从 3.13 秒降到 1.11 秒，吞吐从 **122.5 提高到 347.3 tok/s**。单条请求发出后，首 token 等待时间的中位数从 10.7 毫秒升至 23.7 毫秒。即使固定种子，也只有 **5／20** 对答案逐字相同，因此默认仍为串行。
 
@@ -86,7 +153,7 @@ ollama run qwen3:4b
 
 ### 发布包构建目标
 
-源码方式可以独立使用。由版本标签触发的工作流会打包二进制文件、内置回放、双语 README、文档资源、对应平台的启动脚本和三个 Python 复测脚本。实时推理还需要另行安装 Ollama 和模型。如果发布页已提供当前版本的压缩包，解压后在 macOS 或 Linux 上运行 `./ollama-hud --open`，在 Windows PowerShell 中运行 `.\ollama-hud.exe --open`。可使用发布页中的 `SHA256SUMS.txt` 校验下载文件。
+源码方式可以独立使用。由版本标签触发的工作流会打包二进制文件、内置回放、双语 README、文档资源、对应平台的启动脚本和用于复测与独立校验的 Python 脚本。实时推理还需要另行安装 Ollama 和模型。如果发布页已提供当前版本的压缩包，解压后在 macOS 或 Linux 上运行 `./ollama-hud --open`，在 Windows PowerShell 中运行 `.\ollama-hud.exe --open`。可使用发布页中的 `SHA256SUMS.txt` 校验下载文件。
 
 | 平台 | 构建目标 | 压缩包名称 |
 | --- | --- | --- |
@@ -146,7 +213,7 @@ ollama-hud launch --parallel 4 --speculative --open
 - **多条长回答**。在「基准实验室」展开「批量推理」，选「长回答示例」，填写种子，先以 1 路运行。点击「校准并发数」和「应用推荐值」，再运行同一批。页面会比较耗时和逐字相同的答案数，仅在当前页内存中保留上批成功的提示词和答案用于对照。即使固定种子，并发时答案也可能不同。
 - **校准**。预热一次后发送 24 条合成短请求，对 1、2、4 路各测两轮，取较低的吞吐和较高的首 token 延迟中位数。达到最快档吞吐 90% 的档位中，推荐并发数最小的一档。提高服务端并行槽位数需要更多上下文内存，首 token 延迟也可能变长。请用自己的任务复测。[Ollama 并发说明](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests)
 - **同批去重**。填写非负整数种子后，可勾选共用答案或使用 `--merge-duplicates`。同一批内逐字节相同的输入只生成一次。复用行的 `reused_from` 指向原始序号（从 0 开始），生成计数为空，整批吞吐只统计实际生成的 token。希望同一问题得到多个独立回答时请保持关闭。
-- **局部改写**。在「试飞基准测试」中点「局部改写」。本机 Ollama 0.40.25 自带的 llama-server 支持 `LLAMA_ARG_SPEC_TYPE=ngram-simple`，通过原模型批量验证候选词元。其他后端可能忽略该设置。可在「层与缓存分配」查看日志确认的实现名和最近一次有报告的候选采纳数。无候选、日志不兼容或多个运行器无法区分时可能没有数据。自由写作可能变慢。[性能实测与限制](PERF.md#parallel-batches-and-drafts)
+- **局部改写**。在「试飞基准测试」选择「局部改写」。层与缓存面板保留最近一次运行器报告。查看本次请求时，请打开飞行记录中对应行的草稿列。日志缺失或并发重叠时可能无法归属。实测 0/0 表示没有候选，0/96 表示提出 96 个且全部被拒绝。测量实际加速比请使用[研究实验室](docs/research-lab.md#研究实验室)。
 
 <p align="center"><img src="docs/views/drafts-zh.png" width="490" alt="M2 实机运行时的 N-gram 候选采纳数、模型层和 Metal 缓存分配"></p>
 
@@ -234,6 +301,7 @@ ollama-hud serve --open --replay session.recording.json --replay-speed 1.5
 
 ```sh
 ollama-hud tui
+ollama-hud tui --view drafts --lang zh
 ollama-hud tui --replay demo/demo.json --lang zh --view focus
 ollama-hud tui --url http://192.168.1.10:8765 --key ACCESS_KEY
 ```
@@ -242,7 +310,7 @@ ollama-hud tui --url http://192.168.1.10:8765 --key ACCESS_KEY
 
 | 按键 | 操作 |
 | --- | --- |
-| `Tab` | 在综合座舱、推理专注和飞行日志视图间循环切换。 |
+| `Tab` | 在综合座舱、推理专注、飞行日志和草稿统计之间切换。 |
 | `l` | 在简体中文和英文之间切换。 |
 | `p` 或 `Space` | 暂停或继续刷新界面，后台采集、回放与录制继续运行。 |
 | `↑` / `↓` 或 `k` / `j` | 滚动试飞记录。 |
@@ -262,6 +330,13 @@ flowchart LR
     S --> W["网页与远程终端<br/>SSE 快照"]
     S --> T["独立终端界面"]
     S --> P["JSON API 与 Prometheus"]
+    O --> I["本地模型与后端能力"]
+    I --> Q["研究实验室队列"]
+    Q --> B["串行隔离引擎"]
+    B --> M["槽位证据、计时与资源采样"]
+    M --> J["本机实验记录"]
+    J --> A["配对、校验与统计分析"]
+    A --> U["网页与桌面实验室"]
 ```
 
 | 来源 | 采集内容 | 可用条件 |
@@ -279,6 +354,8 @@ flowchart LR
 对相邻两次有效的 GPU 板卡功率采样，以 `(P₀ + P₁) / 2 × Δt` 计算新增能量，其中功率用瓦表示，采样间隔用秒表示。采集器跳过缺失采样以及超过十秒的采样间隔。CPU 能耗来自平台提供的封装级能量计数器变化量。有可用功率读数时，引擎最多外推两秒。单次请求的估算采用观测窗口两端的累计读数之差。进程共享这些硬件，因此同时推理或后台任务也可能贡献到同一段观测。合计 W 和 J 仅覆盖可用的 CPU 封装与 GPU 板卡通道，不含其他部件或电源转换损耗。比较 `tok/J` 时，请选用能耗通道覆盖一致的运行。`MiB` 与 `GiB` 使用二进制单位。
 
 ## HTTP API 与 Prometheus
+
+参见[研究实验室接口](docs/research-lab.md#command-line-and-api)和[草稿归属规则](docs/draft-telemetry.md#如何核对草稿统计)。实验室和扩展任务历史仅供本机环回访问，即使开启局域网功能也一样。保留运行器最近一次报告的旧字段。查询单次请求时，请使用它自己的 `drafts` 对象。
 
 访问启动时打印的地址。下列接口由 Rust 引擎提供，局域网客户端需要先完成认证。
 
@@ -352,11 +429,16 @@ ollama_hud_replay{job="ollama-hud"} == 0
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
+cargo build --locked --release
+node --test tests/lab.mjs
+python tests/audit_lab.py docs/benchmarks/rtx2080-ab.json --with-csv --min-per-group 5
 cargo run --locked -- replay-info demo/demo.json
 ```
 
 | 范围 | 源码 |
 | --- | --- |
+| 逐请求证据 | [drafts.rs](src/drafts.rs) · [request.rs](src/request.rs) · [proxy.rs](src/proxy.rs) |
+| 研究实验室 | [调度、隔离与统计](src/lab) · [离线网页模块](web/lab) · [实验矩阵](tests/run_lab_matrix.py) |
 | 命令行、服务与终端 | [cli.rs](src/cli.rs) · [server.rs](src/server.rs) · [tui.rs](src/tui.rs) |
 | 采样与运行状态 | [telemetry](src/telemetry) · [log_parser.rs](src/log_parser.rs) · [state.rs](src/state.rs) |
 | 试飞记录与回放 | [storage.rs](src/storage.rs) · [recorder.rs](src/recorder.rs) · [demo.json](demo/demo.json) |

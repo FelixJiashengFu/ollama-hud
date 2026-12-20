@@ -9,9 +9,76 @@ Ollama HUD is a Rust dashboard for local [Ollama](https://ollama.com/) models. W
 
 **[Desktop app](desktop/README.md)** · Open the HUD in its own window on macOS, Windows or Linux. [Download a desktop build](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml) for offline replay or connect your local Ollama.
 
-**New in v0.4.0** · [Download for your platform](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) · [Run parallel batches](#parallel-batches-and-speculative-decoding) · [Reuse long prompts](#preload-and-batch-inference) · [Reproduce the benchmarks](PERF.md)
+**v0.5.0 on main** · [Explore measured pairs in your browser](https://felixjiashengfu.github.io/ollama-hud/#research) · [Research Lab guide](docs/research-lab.md) · [How measurements work](docs/lab-methods.md) · [Draft attribution](docs/draft-telemetry.md) · [Reproduction and results](PERF.md)
 
-## Live inference on Apple M2
+## When does N-gram drafting help?
+
+**JSON editing reached a median 2.50× speedup** on one RTX 2080 with Qwen3 8B Q4_K_M. All twelve JSON outputs passed a field-by-field check. On the same machine the free-writing task proposed zero draft tokens in every trial. A five-percent edit test accepted every proposed token, yet all outputs hit the cap before passing the complete-task check. The Lab shows these outcomes separately.
+
+![Live Research Lab on Windows. Each point links a measured draft acceptance rate with the OFF/ON elapsed-time ratio of the same task. The workload chart includes requests with no proposals.](docs/views/research-en.png)
+
+Press **Alt+L** from the HUD or open **Research Lab**. Select a point to inspect both request IDs, first text, decode time, cache hits, output checks and draft evidence. The browser demo opens a read-only study. To start a study locally, build the current source or use a [Desktop build](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml) from the same commit. The [v0.4.0 archives](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) predate Research Lab.
+
+| Task | Accepted / proposed | Acceptance | Median OFF | Median ON | Paired speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Edit JSON | 198 / 288 | 68.75% | 746 ms | 300 ms | 2.50× |
+| Edit Markdown | 126 / 576 | 21.88% | 745 ms | 522 ms | 1.44× |
+| Correct spelling | 120 / 576 | 20.83% | 742 ms | 531 ms | 1.40× |
+| Copy, capped prefix | 264 / 1,920 | 13.75% | 1,968 ms | 1,665 ms | 1.18× |
+| Free generation | 0 / 0 | N/A | 1,919 ms | 1,842 ms | 1.03× |
+
+Windows 11, Ollama 0.40.21, CUDA, 2,048 context, up to 128 output tokens, two warmups per arm and six alternating pairs per task. Speeds use the median of individual ratios. The first two time columns are independent medians, so dividing them can give a different number. A timing difference with no proposals cannot be credited to accepted drafts. Copy ranged from 0.49× to 1.43×. [Full JSON](docs/benchmarks/rtx2080-ab.json) · [Request CSV](docs/benchmarks/rtx2080-ab.csv) · [All 18 workloads](docs/benchmarks/figures/paired-workloads.svg)
+
+```sh
+cargo build --locked --release
+# Start Ollama separately, then launch the local HUD.
+cargo run --locked --release -- serve --open
+# In another shell, inspect the engines and installed models.
+cargo run --locked --release -- lab --catalog
+# Requires the exact local tag. This creates 216 timed requests plus warmups.
+cargo run --locked --release -- lab --config docs/benchmarks/rtx2080-ab.json --output results.json --csv results.csv
+python tests/audit_lab.py results.json --min-per-group 5 --with-csv
+```
+
+The scheduler uses private loopback processes and never switches a running server's settings. Pause, resume, queue or cancel from **Experiments**. Study results stay local. Model responses are omitted by default. **Auto-tuning** retests candidates independently. **Models**, **Context & KV**, **Stability**, **Energy**, **Diagnostics** and **Regression** use recorded data and show unavailable measurements as N/A.
+
+![Two real requests compared by client timing, runner duration and output validation, with unavailable phases left empty.](docs/views/timeline-en.png)
+
+## Why counting accepted tokens matters
+
+In a controlled edit test, Qwen3 8B changed 0–100% of the same 20 rows. **All 96 answers matched the full reference**. Editing 20% of the rows gave **98/144** accepted draft tokens per ON request and a **2.61×** median speedup. Editing 60% gave a higher acceptance rate, **44/48**, yet only **1.39×**. The number of proposed tokens had fallen by two thirds. At 100% edits, there were no proposals and the measured ratio was 0.997×.
+
+![Eight controlled changes, with per-request accepted and rejected counts, weighted acceptance, and all 48 wall-time ratios.](docs/benchmarks/figures/controlled-edits.svg)
+
+[Inspect all edit fractions](https://felixjiashengfu.github.io/ollama-hud/#edits) · [Measured JSON](docs/benchmarks/rtx2080-edits.json) · [CSV](docs/benchmarks/rtx2080-edits.csv)
+
+[See a real slowdown at 0% acceptance](https://felixjiashengfu.github.io/ollama-hud/#rejected). A separate native-server run with a six-token match and a 16-token draft cap proposed 18,252 tokens and accepted none. **All 48 pairs were slower with drafting.** The 96 outputs failed strict formatting checks. Each pair had matching output hashes. Only compare the two arms within this configuration, since the native template and prompts differ from the plain-text study.
+
+## Same acceptance, different speedup
+
+What if the model edits exactly the same JSON object after reading a longer input? With Qwen3 8B at a fixed 8,192-token capacity, **all 48 answers were identical and passed validation**. Every ON request accepted 33 of 48 proposals. Across four input sizes the median wall speedup fell from **2.38× to 1.14×** while the decode throughput ratio stayed between 2.73× and 2.80×. Prefill accounted for about 20% of ON time at 105 tokens and 92% at 6,538.
+
+[Open the interactive input study](https://felixjiashengfu.github.io/ollama-hud/#prefill) · [Input JSON](docs/benchmarks/rtx2080-input.json) · [CSV](docs/benchmarks/rtx2080-input.csv) · [Full experiment archive](docs/benchmarks/windows-lab-v1.zip)
+
+![The same edit at four measured input lengths. Decode speeds up consistently, while the relative saving on the entire request shrinks.](docs/benchmarks/figures/input-cost.svg)
+
+Select **Input sweep · 8K** to repeat the test. Use **Groups passing task checks** to separate validated work from incomplete output. For an existing model library outside the usual location, `ollama-hud lab --models /path/to/models --catalog` uses a temporary inventory service. No setting changes are required on the existing server.
+
+The [results](PERF.md) also cover a 12B model with partial GPU offload, two-slot inference, output caps up to 512, a 32,768-token context on 0.6B and a five-minute 8B stability run. The [data guide](docs/benchmarks/README.md) explains how to verify the archive on a machine without a GPU.
+
+## Check the answer before trusting the gain
+
+On the same 12-line record, Qwen3 8B added two spaces before each newline. The original prompts failed all 24 exact checks across both arms. Explicitly asking for plain text and LF separators produced **24/24 exact answers**. The median OFF/ON wall ratios were **5.81× for copying** and **4.87× for changing one digit**. All four prompts had the same 512-token cap. Prompt wording and the output tokens both changed, so the experiment cannot isolate whitespace as the cause.
+
+[Inspect all 24 pairs](https://felixjiashengfu.github.io/ollama-hud/#format) · [JSON](docs/benchmarks/rtx2080-format.json) · [CSV](docs/benchmarks/rtx2080-format.csv) · [Figure](docs/benchmarks/figures/format-control.svg)
+
+To try this locally, choose **Formatting control · 512 tokens** in a speculation benchmark. Select the task checks filter to keep only fully validated groups.
+
+[Replay four real requests](https://felixjiashengfu.github.io/ollama-hud/?recording=drafts) to see Qwen2.5 0.5B report 35/35, 101/181 and zero proposals. The last request was cancelled. Its draft counts stay unavailable. [Download the recording](demo/draft-flights.json).
+
+## Earlier Apple M2 measurements
+
+The following results were collected for v0.4.0. They are a historical reference on different hardware and are not pooled with the CUDA measurements.
 
 Four independent requests generated **384 tokens in 1.11 s** at four-way concurrency, down from 3.13 s sequentially. Aggregate throughput rose from **122.5 to 347.3 tok/s**. The median first-token wait per dispatched request rose from 10.7 to 23.7 ms. Only **5 of 20** paired answers matched exactly with the same seed, so serial execution remains the default.
 
@@ -86,7 +153,7 @@ To put the HUD executable on your Cargo bin path, run `cargo install --path . --
 
 ### Release package targets
 
-The source build above works independently of GitHub Releases. The tag-based workflow packages the binary, the bundled replay, both READMEs, the documentation assets and the platform launcher and the three Python benchmark scripts. Install Ollama and a model separately for live inference. If an archive is listed for your version, extract it and run `./ollama-hud --open` on macOS or Linux or `.\ollama-hud.exe --open` in PowerShell. Verify its SHA-256 against the release's `SHA256SUMS.txt`.
+The source build above works independently of GitHub Releases. The tag-based workflow packages the binary, replay, READMEs, documentation, platform launchers and Python scripts for benchmarking and auditing the measurements. Install Ollama and a model separately for live inference. If an archive is listed for your version, extract it and run `./ollama-hud --open` on macOS or Linux or `.\ollama-hud.exe --open` in PowerShell. Verify its SHA-256 against the release's `SHA256SUMS.txt`.
 
 | Platform | Target | Archive name |
 | --- | --- | --- |
@@ -146,7 +213,7 @@ ollama-hud launch --parallel 4 --speculative --open
 - **Independent long answers**. In Bench Lab, expand Batch inference, choose Long answers, set the seed and run once at 1. Select **Calibrate parallelism**, then **Apply recommendation** and run the same batch. The page compares wall time and exact answer matches. The previous successful inputs and answer text stay in tab memory for comparison. Even a fixed seed can produce different answers in parallel.
 - **Calibration** uses one warmup and 24 synthetic requests. It tests 1, 2 and 4 concurrent requests twice, choosing the smallest width within 10% of the best conservative throughput. The profile shows the lower throughput and higher median first-token time from the two rounds. Check your own workload before choosing. A higher server slot count increases context memory and first-token latency can rise. [Ollama concurrency](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests)
 - **Exact repeats**. Opt into `--merge-duplicates` with a nonnegative seed to generate a single answer per byte-identical prompt within one batch. Copied rows report a zero-based `reused_from` and null generation counters. The throughput calculation only counts real generations. Leave it off to sample distinct answers.
-- **Local edits**. Try **Local edit** in Test Flight. On tested Ollama 0.40.25, the bundled llama-server reads `LLAMA_ARG_SPEC_TYPE=ngram-simple` and verifies drafts using the same model. This is backend-specific. Check **Layer & cache allocation** for a confirmed implementation name and the most recent task reporting draft acceptance. Missing counters can mean no draft, incompatible logs or ambiguous runner attribution. Ordinary free-form output can slow down. [Measured trade-offs](PERF.md#parallel-batches-and-drafts)
+- **Local edits**. Try **Local edit** in Test Flight. The layer view retains the latest runner report for compatibility. For this request's evidence, open the draft column of its Flight log row. Missing logs and overlapping tasks can prevent attribution. A measured 0/0 means no proposals, while 0/96 means every proposal was rejected. Use [Research Lab](docs/research-lab.md) for a matched speedup.
 
 <p align="center"><img src="docs/views/drafts-en.png" width="490" alt="Live N-gram draft acceptance and model placement on the M2 Metal backend"></p>
 
@@ -234,6 +301,7 @@ LAN mode listens on all IPv4 interfaces. The scan exchanges the access key for a
 
 ```sh
 ollama-hud tui
+ollama-hud tui --view drafts
 ollama-hud tui --replay demo/demo.json --lang zh --view focus
 ollama-hud tui --url http://192.168.1.10:8765 --key ACCESS_KEY
 ```
@@ -242,7 +310,7 @@ The terminal interface can sample locally, replay a file, or attach to an existi
 
 | Keyboard | Action |
 | --- | --- |
-| `Tab` | Cycle through Cockpit, Inference and Flight log views. |
+| `Tab` | Cycle through Cockpit, Inference, Flight log and Drafts. |
 | `l` | Switch between English and Simplified Chinese. |
 | `p` or `Space` | Pause or resume the display while collection, replay and recording continue. |
 | `↑` / `↓` or `k` / `j` | Scroll flight records. |
@@ -262,6 +330,13 @@ flowchart LR
     S --> W["Web and remote TUI<br/>SSE snapshots"]
     S --> T["Standalone terminal UI"]
     S --> P["JSON API and Prometheus"]
+    O --> I["Local inventory and capability checks"]
+    I --> Q["Research Lab queue"]
+    Q --> B["One private engine at a time"]
+    B --> M["Slot evidence, clocks and resource samples"]
+    M --> J["Local experiment journal"]
+    J --> A["Pairing, validation and analysis"]
+    A --> U["Web and Desktop Lab"]
 ```
 
 | Source | Readings | Availability |
@@ -279,6 +354,8 @@ Run HUD on the inference host for its GPU, process, log and runner telemetry. Th
 For two consecutive valid GPU board-power samples, the added energy is `(P₀ + P₁) / 2 × Δt`, with power in watts and elapsed time in seconds. The collector skips missing samples and intervals longer than ten seconds. CPU energy uses the change in exposed package energy counters. The engine extrapolates a recent reading by at most two seconds when a power sample is available. A request estimate uses the difference between the cumulative readings at the ends of its observation window. These are host-level devices shared by processes, so overlapping requests or background work can contribute to the same reading. Combined W and J represent the available CPU package and GPU board channels, excluding other components and power supply losses. Compare energy efficiency in `tok/J` only across runs with the same measurement coverage. `MiB` and `GiB` use binary units.
 
 ## HTTP API and Prometheus
+
+See the [local Research Lab API](docs/research-lab.md#command-line-and-api) and the [task-level evidence rules](docs/draft-telemetry.md). The Lab and extended task history require a loopback client, even on a LAN-enabled HUD. The legacy last-report fields remain available for old consumers. Use the request's own `drafts` object for attribution.
 
 Use the address printed on startup. These routes are served by the Rust engine. LAN clients need an authenticated session.
 
@@ -352,11 +429,16 @@ ollama_hud_replay{job="ollama-hud"} == 0
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
+cargo build --locked --release
+node --test tests/lab.mjs
+python tests/audit_lab.py docs/benchmarks/rtx2080-ab.json --with-csv --min-per-group 5
 cargo run --locked -- replay-info demo/demo.json
 ```
 
 | Area | Source |
 | --- | --- |
+| Per-request evidence | [drafts.rs](src/drafts.rs) · [request.rs](src/request.rs) · [proxy.rs](src/proxy.rs) |
+| Research Lab | [Rust scheduler, isolation and analysis](src/lab) · [offline web modules](web/lab) · [matrix runner](tests/run_lab_matrix.py) |
 | CLI, serving and terminal UI | [cli.rs](src/cli.rs) · [server.rs](src/server.rs) · [tui.rs](src/tui.rs) |
 | Sampling and runtime state | [telemetry](src/telemetry) · [log_parser.rs](src/log_parser.rs) · [state.rs](src/state.rs) |
 | Flight log and replay | [storage.rs](src/storage.rs) · [recorder.rs](src/recorder.rs) · [demo.json](demo/demo.json) |

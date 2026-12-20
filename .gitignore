@@ -6,4 +6,8 @@
 /target
 *.recording.json
 flights.jsonl
+flights.jsonl.*
+experiments-v1/
+lab-runner.lock
+__pycache__/
 

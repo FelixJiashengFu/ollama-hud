@@ -1,0 +1,15 @@
+{
+  "figure": "native-matches",
+  "method": "Native 6 vs 12 matching tokens at a fixed 16-token draft cap. Paired medians and ranges, verified identical outputs across configurations.",
+  "sizes_inches": [
+    13.0,
+    7.2
+  ],
+  "matplotlib": "3.11.2",
+  "numpy": "2.5.5",
+  "png_dpi": 200,
+  "sources": {
+    "plain-direct.json": "ede9f37e8aa9e4b34552560accfbcdd3479d5b6743368cd3fa920c58ef41271b",
+    "plain-direct-12.json": "37bc4e43599f05564432037ae76c5d59f44fb62b6ad383eb95569910ce7bf2a6"
+  }
+}

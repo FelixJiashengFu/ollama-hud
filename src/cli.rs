@@ -32,6 +32,8 @@ pub enum Command {
     Batch(BatchArgs),
     /// Calibrate batch concurrency with a warmup and 24 synthetic requests
     Tune(TuneArgs),
+    /// Run, resume or export a controlled local Research Lab experiment
+    Lab(crate::lab::LabArgs),
     /// Inspect a recorded telemetry JSON file (e.g. demo/demo.json)
     ReplayInfo {
         /// Path to the recorded JSON telemetry file
@@ -88,6 +90,9 @@ pub struct ServeArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct LaunchArgs {
+    /// Persistent experiment and flight directory (engine logs stay temporary)
+    #[arg(long)]
+    pub lab_dir: Option<PathBuf>,
     /// Ollama executable (uses PATH by default)
     #[arg(long, default_value = "ollama")]
     pub ollama_bin: PathBuf,
@@ -162,6 +167,7 @@ pub enum TuiView {
     Cockpit,
     Focus,
     FlightLog,
+    Drafts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -176,6 +182,10 @@ pub struct BenchArgs {
     /// Ollama API base URL
     #[arg(long, env = "OLLAMA_HOST", default_value = "127.0.0.1:11434")]
     pub ollama: String,
+
+    /// Matching local server.log. Auto-detected only for the default loopback endpoint
+    #[arg(long, env = "OLLAMA_LOG")]
+    pub log: Option<PathBuf>,
 
     /// Model name to benchmark (auto-selects loaded or first installed model if omitted)
     #[arg(short, long)]
@@ -235,6 +245,10 @@ pub struct BatchArgs {
     /// Ollama API base URL
     #[arg(long, env = "OLLAMA_HOST", default_value = "127.0.0.1:11434")]
     pub ollama: String,
+
+    /// Matching local server.log. Concurrent windows remain unattributed
+    #[arg(long, env = "OLLAMA_LOG")]
+    pub log: Option<PathBuf>,
 
     /// Installed Ollama model
     #[arg(short, long)]

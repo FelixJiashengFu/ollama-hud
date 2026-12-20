@@ -542,6 +542,14 @@ dialog::backdrop { background: #03090dc0; }
 }
 
 
+#lab-btn { color: var(--hud); border-color: var(--hud-dim); }
+#lab-dialog { margin: 0; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; border: none; border-radius: 0; background: #070f12; overflow: hidden; }
+html:has(#lab-dialog[open]) { overflow: hidden; }
+#st-drafts { color: var(--hud); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+#log .draft-link { color: var(--cyan); cursor: pointer; background: transparent; padding: 3px 0; border: 0; text-decoration: underline dotted; text-underline-offset: 3px; }
+@media (max-width: 720px) {
+  #lab-btn { grid-row: 3; grid-column: 1 / -1; }
+}
 @media (max-width: 350px) { #play-peak span { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
@@ -571,6 +579,7 @@ dialog::backdrop { background: #03090dc0; }
           <option value="zh" lang="zh-CN">简体中文</option>
         </select>
       </label>
+      <button class="control" hidden id="lab-btn" aria-haspopup="dialog" aria-controls="lab-dialog" aria-keyshortcuts="Alt+L"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M8 14l4-5 4 3 5-7"/><circle cx="12" cy="9" r="1.3"/><circle cx="16" cy="12" r="1.3"/></svg><span data-text="researchLab">Research Lab</span></button>
       <button class="control" id="guide-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h13v16H7a2 2 0 0 1-2-2zm0 14a2 2 0 0 1 2-2h11M9 8h5m-5 4h5"/></svg><span data-text="guide">Guides</span></button>
       <a class="control control-icon" href="https://github.com/FelixJiashengFu/ollama-hud" target="_blank" rel="noopener" data-title="source" data-label="source">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6m0-6-8 8m8 1v5H5V5h5"/></svg>
@@ -664,7 +673,7 @@ dialog::backdrop { background: #03090dc0; }
     <output id="sample-tip" hidden></output>
   </section>
   <section class="mfd" data-panel="bench" aria-labelledby="bench-heading">
-    <div class="mfd-h"><h2 id="bench-heading" data-text="benchmarkPanel">Test Flight</h2></div>
+    <div class="mfd-h"><h2 id="bench-heading" data-text="benchmarkPanel">Test Flight</h2><span class="osb"><button hidden id="lab-ab" aria-haspopup="dialog" data-text="abBenchmark">Speculative Decoding Benchmark</button></span></div>
     <div class="tf">
       <div class="note demo-note" id="demo-note" hidden></div>
       <div class="tf-row">
@@ -699,6 +708,7 @@ dialog::backdrop { background: #03090dc0; }
         <div class="stat"><small data-text="energy">Measured energy</small><b id="st-energy">&mdash;</b></div>
         <div class="stat"><small data-text="efficiency">Efficiency (tok/J)</small><b id="st-eff">&mdash;</b></div>
       </div>
+      <div id="st-drafts" hidden></div>
       <details id="batch" hidden>
         <summary data-text="batchTitle">Batch inference · Prefix reuse</summary>
         <p id="batch-help" data-text="batchHelp"></p>
@@ -754,14 +764,14 @@ dialog::backdrop { background: #03090dc0; }
   </section>
   <section class="mfd" data-panel="log" aria-labelledby="log-heading">
     <div class="mfd-h"><h2 id="log-heading" data-text="flightLog">Flight log</h2><i data-text="logDetail">Benchmarks and external requests</i>
-      <span class="osb" style="margin-left:8px"><button id="log-csv" data-title="exportTip" title="Export the current selection as CSV." data-text="export">Export</button><button id="log-clear" data-title="clearTip" title="Clear benchmark records." data-text="clear">Clear</button></span>
+      <span class="osb" style="margin-left:8px"><button id="log-csv" data-title="exportTip" title="Export the current selection as CSV.">CSV</button><button id="log-json" data-title="jsonTip">JSON</button><button id="log-clear" data-title="clearTip" title="Clear benchmark records." data-text="clear">Clear</button></span>
     </div>
     <div class="log-filter">
       <input type="search" id="log-search" data-label="logSearch" data-placeholder="logSearch" placeholder="Search by model">
       <select id="log-source" data-label="logSource"><option value="" data-text="allSources">All sources</option><option value="test" data-text="testRequests">Benchmarks</option><option value="runner" data-text="externalRequests">External requests</option></select>
     </div>
     <div class="log-wrap" tabindex="0" data-label="flightLog"><table>
-      <thead><tr><th data-text="time">Time</th><th data-text="sourceColumn">Source</th><th data-text="modelColumn">Model</th><th data-text="input">In</th><th data-text="output">Out</th><th data-text="ttftShort">TTFT</th><th data-text="prefillShort">Prefill</th><th data-text="decodeShort">Decode</th><th data-text="totalShort">Total</th><th data-text="loadShort">Load</th><th data-text="energyShort">Energy</th><th data-text="effShort">Eff.</th><th data-text="status">Status</th></tr></thead>
+      <thead><tr><th data-text="time">Time</th><th data-text="sourceColumn">Source</th><th data-text="modelColumn">Model</th><th data-text="draftColumn">Drafts</th><th data-text="input">In</th><th data-text="output">Out</th><th data-text="ttftShort">TTFT</th><th data-text="prefillShort">Prefill</th><th data-text="decodeShort">Decode</th><th data-text="totalShort">Total</th><th data-text="loadShort">Load</th><th data-text="energyShort">Energy</th><th data-text="effShort">Eff.</th><th data-text="status">Status</th></tr></thead>
       <tbody id="log"></tbody>
     </table></div>
   </section>
@@ -775,6 +785,7 @@ dialog::backdrop { background: #03090dc0; }
   <div class="dialog-head"><h2 id="guide-heading" data-text="guide">Guides</h2><form method="dialog"><button class="control" data-text="close">Close</button></form></div>
   <div class="guide-layout"><div class="guide-nav" id="guide-nav" data-label="guideTopics"></div><article class="guide-content" id="guide-content"></article></div>
 </dialog>
+<dialog id="lab-dialog" data-label="researchLab"><div id="lab-host"></div></dialog>
 <script src="./guides.js"></script>
 
 <script>
@@ -806,6 +817,10 @@ const STRINGS = {
   bench: ["Bench Lab", "基准实验室"],
   compact: ["Compact", "紧凑模式"],
   guide: ["Guides", "使用指南"],
+  researchLab: ["Research Lab", "研究实验室"],
+  abBenchmark: ["Speculative Decoding Benchmark", "投机解码性能基准测试"],
+  draftColumn: ["Drafts", "草稿采纳"],
+  jsonTip: ["Export the current selection as JSON.", "将当前筛选结果导出为 JSON。"],
   guideTopics: ["Guide topics", "指南主题"],
   source: ["Ollama HUD on GitHub", "在 GitHub 查看 Ollama HUD"],
   record: ["Record", "录制"],
@@ -1048,6 +1063,47 @@ function renderGuide() {
 $('#layout-select').onchange = ({ target }) => { setLayout(target.value); savePreference('layout', layout); };
 $('#lang-select').onchange = ({ target }) => { applyLanguage(target.value); savePreference('language', lang); };
 $('#guide-btn').onclick = () => { renderGuide(); $('#guide-modal').showModal(); };
+// The research workspace is loaded only on demand. It shares the HUD's SSE
+// snapshot and language setting; static replays never start a local backend.
+let labModule, pendingLabLink = false;
+async function openLab(page, record, fromLink=false) {
+  if ($('#lab-btn').hidden) return;
+  if ($('#lab-btn').disabled) {
+    if (fromLink) pendingLabLink = true;
+    return;
+  }
+  if ($('#lab-dialog').open) {
+    if (fromLink) labModule?.followLink($('#lab-host'));
+    return;
+  }
+  $('#lab-btn').disabled = true;
+  try {
+    labModule = await import('./web/lab/app.mjs');
+    await labModule.open({
+      page, record, fromLink, mode: MODE, model: $('#tf-model').value, language: lang,
+      dialog: $('#lab-dialog'), host: $('#lab-host'),
+      telemetry: () => ({snap, flights, lost:streamLost}),
+      changeLanguage(value) {
+        $('#lang-select').value = value;
+        $('#lang-select').dispatchEvent(new Event('change', {bubbles:true}));
+      }
+    });
+  } catch (error) {
+    $('#lab-dialog').close();
+    setActionStatus(() => tr('Research Lab could not open ({0}).', '研究实验室无法打开（{0}）。', error.message), true);
+  } finally {
+    $('#lab-btn').disabled = false;
+    if (pendingLabLink) { pendingLabLink = false; openResearchLink(); }
+  }
+}
+$('#lab-btn').onclick = () => openLab();
+$('#lab-ab').onclick = () => openLab('new');
+document.addEventListener('keydown', event => {
+  if (event.altKey && event.code === 'KeyL' && !document.querySelector('dialog[open]') && !$('#lab-btn').hidden) {
+    event.preventDefault();
+    openLab();
+  }
+});
 $('#guide-nav').onclick = (event) => {
   const button = event.target.closest('button[data-guide]');
   if (!button) return;
@@ -1112,6 +1168,8 @@ function saveFlights() {
 // ---------------------------------------------------------------- telemetry link
 // With the local server: live SSE. Without it (GitHub Pages / Hugging Face Space): replay demo/demo.json.
 const REPO = 'https://github.com/FelixJiashengFu/ollama-hud';
+// Static demo only. The query selects a fixed fixture, never a URL or path.
+const draftRecording = new URLSearchParams(location.search).get('recording') === 'drafts';
 let MODE = 'initial', streamLost = false, demoMissing = false;
 let liveReady = false, useServerFlights = false, batchAvailable = false, parallelAvailable = false;
 
@@ -1122,6 +1180,9 @@ async function fetchJson(url, options) {
 }
 
 async function boot() {
+  // Project Pages share an origin with the owner's site. Its root /api/
+  // belongs to neither this static recording nor a local HUD instance.
+  if (location.hostname.endsWith('.github.io')) return startDemo();
   // Health is present in both current engines. History still recognizes older Deno releases.
   const [health, history] = await Promise.allSettled([
     fetchJson('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3500) }),
@@ -1132,6 +1193,8 @@ async function boot() {
     MODE = health.status === 'fulfilled' && health.value?.replay ? 'replay' : 'live';
     batchAvailable = health.status === 'fulfilled' && health.value?.batch === true;
     parallelAvailable = batchAvailable && health.value?.batchParallel === true;
+    $('#lab-btn').hidden = health.status !== 'fulfilled' || health.value?.lab !== true;
+    $('#lab-ab').hidden = $('#lab-btn').hidden || MODE !== 'live';
     renderMode();
     startLive();
   } else {
@@ -1203,8 +1266,13 @@ function renderMode() {
   for (const id of ['batch-width', 'batch-tuning', 'batch-reuse', 'batch-long']) $('#' + id).hidden = readonly || !parallelAvailable;
   $('#log-clear').hidden = readonly;
   $('#demo-note').hidden = !readonly || MODE === 'initial';
+  const demoNotice = draftRecording
+    ? tr('Four requests from Qwen2.5 0.5B (Q4_K_M) on an RTX 2080. Three report draft counts and one was cancelled. Select Drafts in the flight log for details. <a href="./">Return to the default recording</a>',
+      '回放 RTX 2080 上运行 Qwen2.5 0.5B（Q4_K_M）的四条草稿记录，其中三条有实测计数、一条已取消。点击试飞记录中的「草稿采纳」查看详情。<a href="./">返回默认录制</a>')
+    : tr('Recorded telemetry from a Gemma 4 run on an RTX 2080. <a href="?recording=drafts">View four requests with draft statistics</a>',
+      '回放 RTX 2080 上运行 Gemma 4 时采集的遥测。<a href="?recording=drafts">查看四条草稿统计记录</a>');
   $('#demo-note').innerHTML = MODE === 'demo'
-    ? tr('This online demo replays recorded telemetry from a Gemma 4 run on an RTX 2080. <a href="{0}" target="_blank" rel="noopener">Local setup ↗</a>', '此在线演示回放 RTX 2080 上运行 Gemma 4 时采集的遥测。<a href="{0}" target="_blank" rel="noopener">本地安装 ↗</a>', REPO)
+    ? demoNotice + tr(' · <a href="{0}" target="_blank" rel="noopener">Local setup ↗</a>', ' · <a href="{0}" target="_blank" rel="noopener">本地安装 ↗</a>', REPO)
     : tr('Reading a recording. Live generation and model controls are disabled in replay.', '正在查看录制数据。回放期间无法发起实时生成或控制模型。');
   renderModelControls();
 }
@@ -1422,6 +1490,10 @@ function shiftSnap(src, off) {
   for (const r of s.runners ?? []) {
     if (r.sortie) { add(r.sortie, 't0'); add(r.sortie, 'tFirst'); }
     if (r.load) add(r.load, 'startedAt');
+    for (const task of [r.task,...(r.recentTasks ?? [])]) {
+      add(task,'observedAt');
+      add(task,'finishedObservedAt');
+    }
   }
   for (const m of s.models ?? []) addIso(m, 'expires_at');
   for (const p of s.win?.procs ?? []) addIso(p, 'started');
@@ -1430,10 +1502,11 @@ function shiftSnap(src, off) {
 
 async function startDemo() {
   MODE = 'demo';
+  $('#lab-btn').hidden = false;
   renderMode();
   let data;
   try {
-    data = await fetchJson('./demo/demo.json');
+    data = await fetchJson(draftRecording ? './demo/draft-flights.json' : './demo/demo.json');
     if (!Array.isArray(data.frames) || !data.frames.length) throw new Error('Empty recording');
   } catch {
     demoMissing = true;
@@ -1443,7 +1516,7 @@ async function startDemo() {
   const resolve = (v) => v && typeof v === 'object' && v.$ref ? data.statics?.[v.$ref] : v;
   for (const s of data.frames) {
     for (const m of s.models ?? []) m.show = resolve(m.show);
-    for (const r of s.runners ?? []) for (const k of ['cmd', 'flags', 'props', 'meta', 'load']) r[k] = resolve(r[k]);
+    for (const r of s.runners ?? []) for (const k of ['cmd', 'flags', 'props', 'meta', 'load', 'recentTasks']) r[k] = resolve(r[k]);
     for (const p of s.win?.procs ?? []) p.cmd = resolve(p.cmd);
   }
   const frames = data.frames, rec0 = frames[0].t, dur = frames[frames.length - 1].t - rec0 + 1000;
@@ -1474,7 +1547,9 @@ function onSnap(s, jumped = false) {
     hist.push(s.hist);
     if (hist.length > 600) hist.splice(0, hist.length - 600);
   }
-  if (document.hidden) return;
+  // Keep ingesting history while the full-screen lab owns the viewport.
+  // Painting hidden gauges or rebuilding the entire log would perturb trials.
+  if (document.hidden || $('#lab-dialog').open) return;
   D = derive(s);
   if (MODE === 'replay' || MODE === 'demo') {
     const completed = lastCompletedFlight();
@@ -1580,6 +1655,16 @@ function lastSortie() {
   return (a.start ?? 0) >= (b.start ?? 0) ? a : b;
 }
 function matchesRequest(sortie, benchmark) {
+  // A nearby timestamp cannot disambiguate parallel slots or name a task.
+  if (benchmark.requestId || benchmark.drafts || sortie.drafts) {
+    if (benchmark.requestId && sortie.requestId) return benchmark.requestId === sortie.requestId;
+    const d = benchmark.drafts;
+    return d?.status === 'measured' && d.task_id != null && d.task_id === (sortie.taskId ?? sortie.drafts?.task_id)
+      && benchmark.port != null && benchmark.port === sortie.port
+      && (!sortie.model || !benchmark.model || sortie.model === benchmark.model)
+      && sortie.start >= benchmark.start - 1500 && sortie.start <= (benchmark.end ?? benchmark.start) + 1500;
+  }
+  // Legacy recordings have no identifiers. Retain display de-duplication only.
   return (!sortie.model || !benchmark.model || sortie.model === benchmark.model)
     && Math.abs(sortie.start - benchmark.start) <= 1500;
 }
@@ -1890,6 +1975,17 @@ function payloadHtml(d) {
 
 // ---------------------------------------------------------------- stores: layers, weights, KV
 let smsKey = '';
+function slotSpeculation(r) {
+  if (!r?.slotOk || !Number.isSafeInteger(r.slotCount) || r.slotCount < 1) return null;
+  const flag = r.slotSpeculative;
+  const mode = flag === true ? tr("ON", "开启") : flag === false ? tr("OFF", "关闭") : "N/A";
+  return {
+    k: tr("Speculation · slots {0}", "投机开关 · {0} 槽", fNum(r.slotCount)),
+    v: mode,
+    title: tr("All current slots must report the same setting. A missing or mixed sample is N/A. The load log identifies the implementation.",
+      "所有当前槽位都报告相同开关时才显示。缺失或混合时为 N/A，具体实现另查加载日志。")
+  };
+}
 function updateSms(d) {
   const el = $('#sms');
   const L = d.load, m = d.model, r = d.runner;
@@ -1898,10 +1994,13 @@ function updateSms(d) {
     $('#sms-sub').textContent = '';
     return;
   }
+  const slotRow = slotSpeculation(r);
+  const slotKey = [r.port, r.slotOk, r.slotCount, r.slotSpeculative].join('|');
   if (!L) {
-    if (smsKey !== 'nolog') {
-      el.innerHTML = tr("<div class=\"empty\">No matching model load event found in the Ollama log<br><small>{0}</small></div>", "<div class=\"empty\">没有在 Ollama 日志里找到这次加载的记录<br><small>{0}</small></div>", esc(d.s.log?.path ?? ''));
-      smsKey = 'nolog';
+    if (smsKey !== 'nolog|' + slotKey) {
+      $('#sms-sub').textContent = '';
+      el.innerHTML = rowsHtml([slotRow]) + tr("<div class=\"empty\">No matching model load event found in the Ollama log<br><small>{0}</small></div>", "<div class=\"empty\">没有在 Ollama 日志里找到这次加载的记录<br><small>{0}</small></div>", esc(d.s.log?.path ?? ''));
+      smsKey = 'nolog|' + slotKey;
     }
     return;
   }
@@ -1913,13 +2012,14 @@ function updateSms(d) {
   const wPct = wG + wC ? wG / (wG + wC) : null;
   const kvType = L.kvCaches?.[0] ? `${L.kvCaches?.[0].typeK}/${L.kvCaches?.[0].typeV}` : '—';
   $('#sms-sub').textContent = L.startedAt ? tr("Loaded at {0}", "{0} 载入", fTime(L.startedAt)) : '';
-  const key = [L.port, L.layersGpu, wG, kG, L.loadSeconds, d.ctxUsed, d.rproc?.gpuDed, L.speculative, L.draftAccepted, L.draftGenerated, L.backends?.join(), L.device].join('|');
+  const key = [slotKey, L.port, L.layersGpu, wG, kG, L.loadSeconds, d.ctxUsed, d.rproc?.gpuDed, L.speculative, L.draftAccepted, L.draftGenerated, L.backends?.join(), L.device].join('|');
   if (key === smsKey) return;
   smsKey = key;
   const fill = (c) => c.cells && d.ctxUsed != null ? clamp(d.ctxUsed / c.cells, 0, 1) : null;
   const fillText = (c, digits) => fill(c) == null ? '—' : (fill(c) * 100).toFixed(digits);
   el.innerHTML = rowsHtml([
-    L.speculative && { k: tr("Speculative decoding", "投机解码"), v: esc(L.speculative),
+    slotRow,
+    L.speculative && { k: tr("Loaded implementation", "启动时的投机实现"), v: esc(L.speculative),
       title: tr("Confirmed by the runner startup log.", "已从运行器启动日志确认。") },
     L.draftGenerated > 0 && Number.isFinite(L.draftAccepted) && { k: tr("Last reported drafts", "最近一次候选采纳"),
       v: tr("{0} / {1} · {2}%", "{0} / {1} · {2}%", fNum(L.draftAccepted), fNum(L.draftGenerated), (100 * L.draftAccepted / L.draftGenerated).toFixed(1)),
@@ -2045,6 +2145,15 @@ $('#swap-runs').onclick = () => {
 
 // ---------------------------------------------------------------- flight log
 let logKey = null;
+function draftLabel(d) {
+  if (d?.status === 'ambiguous') return tr('Ambiguous', '归属不明');
+  if (d?.status !== 'measured' || !Number.isSafeInteger(d.accepted) || !Number.isSafeInteger(d.generated)
+      || d.accepted < 0 || d.accepted > d.generated) return 'N/A';
+  if (!d.generated) return tr('No proposals · N/A', '无候选 · N/A');
+  return `${fNum(d.accepted)}/${fNum(d.generated)} · ${(100 * d.accepted / d.generated).toFixed(1)}%`;
+}
+const draftTip = () => tr('Accepted / proposed draft tokens for this request. Open the request to inspect attribution.',
+  '本次请求采纳 / 提出的草稿 token 数。点击查看归属依据。');
 function logEntries() {
   const source = $('#log-source').value;
   const query = $('#log-search').value.trim().toLowerCase();
@@ -2054,6 +2163,8 @@ function logEntries() {
     .sort((a, b) => b.start - a.start).slice(0, 60);
 }
 function statusOf(r) {
+  if (r.doneReason === 'error') return [tr('Request failed', '请求失败'), 'bad'];
+  if (r.doneReason === 'cancelled') return [tr('Aborted', '已中止'), 'warn'];
   if (r.truncated) return [tr('Truncated', '上下文截断'), 'bad'];
   if (r.cancelled || r.aborted) return [tr('Aborted', '已中止'), 'warn'];
   if (r.src === 'runner' && !r.exact) return [tr('Estimated', '估算'), 'warn'];
@@ -2080,11 +2191,11 @@ function updateLog() {
   const key = JSON.stringify([rows, $('#log-search').value, $('#log-source').value]);
   if (key === logKey) return;
   logKey = key;
-  $('#log-csv').disabled = !rows.length;
+  $('#log-json').disabled = $('#log-csv').disabled = !rows.length;
   const filtered = $('#log-search').value.trim() || $('#log-source').value;
   const empty = filtered ? tr('No requests match these filters.', '没有符合筛选条件的请求。')
     : tr('No requests recorded.', '暂无请求记录。');
-  $('#log').innerHTML = rows.length ? rows.map((r) => {
+  $('#log').innerHTML = rows.length ? rows.map((r,i) => {
     const [status, cls] = statusOf(r);
     const eff = r.energyJ > 0 && r.decoded != null ? r.decoded / r.energyJ : null;
     const source = r.src === 'test' ? tr('Test Flight', '试飞') : tr('External', '外部');
@@ -2100,12 +2211,17 @@ function updateLog() {
     ].filter(Boolean).join('\n');
     return `<tr title="${esc(tip)}">
       <td>${fTime(r.start)}</td><td class="src-${r.src}">${source}</td><td class="log-model" title="${esc(r.model ?? '—')}">${esc(r.model ?? '—')}</td>
+      <td>${$('#lab-btn').hidden ? draftLabel(r.drafts) : `<button class="draft-link" data-log-row="${i}" aria-haspopup="dialog" title="${esc(draftTip())}" aria-label="${esc(label('draftColumn') + ' · ' + fTime(r.start) + ' · ' + draftLabel(r.drafts))}">${draftLabel(r.drafts)}</button>`}</td>
       <td>${fNum(r.promptTokens)}</td><td>${fNum(r.decoded)}</td>
       <td>${fSec(r.ttft)}</td><td>${fTps(r.ppRate)}</td><td class="hi">${fTps(r.tgRate)}</td>
       <td>${fSec(r.total ?? (r.runnerMs != null ? r.runnerMs / 1000 : null))}</td><td>${fSec(r.load)}</td>
       <td>${fJ(r.energyJ)}</td><td>${fEff(eff)}</td><td class="${cls}">${status}</td>
     </tr>`;
-  }).join('') : `<tr><td colspan="13" class="empty">${empty}</td></tr>`;
+  }).join('') : `<tr><td colspan="14" class="empty">${empty}</td></tr>`;
+  $('#log').onclick = event => {
+    const button = event.target.closest('[data-log-row]');
+    if (button) openLab('live', rows[+button.dataset.logRow]);
+  };
 }
 $('#log-search').oninput = () => { logKey = null; updateLog(); };
 $('#log-source').onchange = () => { logKey = null; updateLog(); };
@@ -2129,8 +2245,9 @@ $('#log-clear').onclick = async () => {
     button.disabled = false;
   }
 };
+$('#log-json').onclick = () => downloadBlob(new Blob([JSON.stringify(logEntries(), null, 2)], {type:'application/json'}), `ollama-flight-log-${dayStamp()}.json`);
 $('#log-csv').onclick = () => {
-  const head = 'time,source,model,input_tokens,output_tokens,ttft_sec,prefill_tok_s,decode_tok_s,load_sec,total_sec,energy_j,cpu_j,gpu_j,efficiency_tok_j,truncated,cold_start';
+  const head = 'time,source,model,input_tokens,output_tokens,ttft_sec,prefill_tok_s,decode_tok_s,load_sec,total_sec,energy_j,cpu_j,gpu_j,efficiency_tok_j,truncated,cold_start,request_id,runner_port,task_id,slot_id,ctx,quantization,speculative,wall_ms,prefill_ms,decode_ms,cached_tokens,draft_status,draft_source,proposed,accepted,rejected,acceptance_ratio,rejection_ratio,contribution_ratio';
   const n = (value, digits) => Number.isFinite(value) ? value.toFixed(digits) : '';
   const csvField = (value) => '"' + String(value).replace(/^\s*[=+@-]/, (match) => "'" + match).replace(/"/g, '""') + '"';
   const lines = logEntries().map((r) => [
@@ -2138,6 +2255,10 @@ $('#log-csv').onclick = () => {
     n(r.ttft, 3), n(r.ppRate, 2), n(r.tgRate, 2), n(r.load, 3), n(r.total ?? (r.runnerMs != null ? r.runnerMs / 1000 : null), 3),
     n(r.energyJ, 1), n(r.cpuJ, 1), n(r.gpuJ, 1), n(r.energyJ > 0 && r.decoded != null ? r.decoded / r.energyJ : null, 4),
     r.truncated ? 1 : 0, r.cold ? 1 : 0,
+    csvField(r.requestId ?? r.id ?? ''), n(r.port,0), n(r.drafts?.task_id ?? r.taskId,0), n(r.drafts?.slot_id,0),
+    n(r.ctx ?? r.nCtx,0), csvField(r.quantization ?? ''), csvField(r.speculative ?? r.drafts?.implementation ?? ''),
+    n(r.wallMs,3), n(r.prefillMs,3), n(r.decodeMs,3), n(r.cached,0), csvField(r.drafts?.status ?? 'unavailable'), csvField(r.drafts?.source ?? ''),
+    ...['generated','accepted','rejected','acceptance','rejection','contribution'].map((k,i) => r.drafts?.status === 'measured' ? n(r.drafts[k],i<3 ? 0 : 8) : ''),
   ].join(','));
   downloadBlob(new Blob(['\uFEFF' + head + '\r\n' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), `ollama-flight-log-${dayStamp()}.csv`);
 };
@@ -2676,7 +2797,7 @@ const moving = ['hud', 'gpu-dials', 'sys-dials'];
 const from = {...S};
 let scheduled = false, animationStart = null, lastFrame = 0;
 function invalidate(id) {
-  if (!visible.has(id) || document.hidden) return;
+  if (!visible.has(id) || document.hidden || $('#lab-dialog').open) return;
   dirty.add(id);
   if (!scheduled) {
     scheduled = true;
@@ -2722,6 +2843,10 @@ for (const canvas of instruments) {
   sizeChanges.observe(canvas);
 }
 window.addEventListener('resize', invalidateAll);
+$('#lab-dialog').addEventListener('close', () => {
+  if (snap) onSnap(snap, true);
+  invalidateAll();
+});
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     if (snap && D?.s !== snap) onSnap(snap, true);
@@ -2732,7 +2857,7 @@ document.addEventListener('visibilitychange', () => {
 reducedMotion.addEventListener('change', settleGauges);
 function frame(now) {
   scheduled = false;
-  if (document.hidden || !dirty.size) return;
+  if (document.hidden || $('#lab-dialog').open || !dirty.size) return;
   if (animationStart != null && now - lastFrame < 46) {
     scheduled = true;
     requestAnimationFrame(frame);
@@ -2811,6 +2936,7 @@ applyPreset(activePreset, true);
 
 let retryModelsAt = 0;
 let modelsAvailable = false, modelsLoaded = false, modelsLoading = false, previousLink = false;
+let modelQuants = new Map();
 function renderModelPlaceholder() {
   const select = $('#tf-model');
   if (select.value) return;
@@ -2860,6 +2986,7 @@ async function loadModelList() {
     const tags = await fetchJson('/ollama/api/tags', { signal: AbortSignal.timeout(5000) });
     if (MODE !== 'live') return;
     const names = [...new Set((tags.models ?? []).map((model) => model.name ?? model.model).filter(Boolean))].sort();
+    modelQuants = new Map((tags.models ?? []).map(model => [model.name ?? model.model, model.details?.quantization_level]));
     const el = $('#tf-model');
     const selected = names.includes(el.value) ? el.value : names.includes(D?.model?.name) ? D.model.name : names[0];
     el.replaceChildren(...names.map((name) => new Option(name, name, false, name === selected)));
@@ -2910,6 +3037,8 @@ function setStats(r) {
   $('#st-total').textContent = fSec(r.total);
   $('#st-energy').textContent = fJ(r.energyJ);
   $('#st-eff').textContent = r.energyJ > 0 && r.decoded != null ? fEff(r.decoded / r.energyJ) : '—';
+  $('#st-drafts').hidden = !r.drafts && !r.requestId;
+  $('#st-drafts').textContent = label('draftColumn') + ' · ' + draftLabel(r.drafts);
 }
 
 async function postInference(path, body, signal) {
@@ -3026,6 +3155,24 @@ async function streamFlight(res) {
 }
 
 const perSecond = (count, ns) => Number.isFinite(count) && ns > 0 ? count / (ns / 1e9) : null;
+function prefillRate(chunk) {
+  const n = chunk.prompt_eval_count;
+  const cached = chunk.prompt_eval_cached_count ?? chunk.cached_tokens;
+  if (!Number.isFinite(n) || (cached != null && (!Number.isFinite(cached) || cached < 0 || cached > n))) return null;
+  return perSecond(n - (cached ?? 0), chunk.prompt_eval_duration);
+}
+function saveBenchmark(rec) {
+  flights.unshift(rec);
+  flights = flights.slice(0, 120);
+  saveFlights();
+  if (useServerFlights) {
+    fetch('/api/flights', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rec),
+    }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
+      .catch(() => setActionStatus(() => tr('Benchmark saved in this browser. Server save failed.', '基准测试已保存在此浏览器，写入座舱服务失败。'), true));
+  }
+  setStats(rec);
+}
 const elapsedSeconds = (ns) => Number.isFinite(ns) ? ns / 1e9 : null;
 const energyUsed = (start, end) => Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
 
@@ -3063,33 +3210,41 @@ $('#tf-go').onclick = async () => {
     flight.e0 = energyAt(snap);
     setStatus(() => tr('Waiting for the first token…', '等待首个 token…'));
     const final = await streamFlight(await generate(body, ctrl.signal));
+    const wallMs = performance.now() - flight.t0;
     const e1 = energyAt(snap);
     const cpuJ = energyUsed(flight.e0?.cpuJ, e1?.cpuJ), gpuJ = energyUsed(flight.e0?.gpuJ, e1?.gpuJ);
     const rec = {
       start: flight.t0Wall, end: Date.now(), model, cold, think, ctx: ctx ? +ctx : null,
+      requestId: final.request_id, port: final.runner_port ?? final.drafts?.port,
+      quantization: final.quantization ?? modelQuants.get(model), speculative: final.speculative,
+      drafts: final.drafts, cached: final.prompt_eval_cached_count ?? final.cached_tokens, wallMs,
+      prefillMs: Number.isFinite(final.prompt_eval_duration) ? final.prompt_eval_duration / 1e6 : null,
+      decodeMs: Number.isFinite(final.eval_duration) ? final.eval_duration / 1e6 : null,
       promptTokens: final.prompt_eval_count ?? null,
       decoded: final.eval_count ?? null,
       ttft: flight.tFirst == null ? null : (flight.tFirst - flight.t0) / 1000,
-      ppRate: perSecond(final.prompt_eval_count, final.prompt_eval_duration),
+      ppRate: prefillRate(final),
       tgRate: perSecond(final.eval_count, final.eval_duration),
       tpotMs: final.eval_count > 0 && Number.isFinite(final.eval_duration) ? final.eval_duration / 1e6 / final.eval_count : null,
       load: elapsedSeconds(final.load_duration), total: elapsedSeconds(final.total_duration),
       cpuJ, gpuJ, energyJ: cpuJ != null || gpuJ != null ? (cpuJ ?? 0) + (gpuJ ?? 0) : null,
       doneReason: final.done_reason ?? null,
     };
-    flights.unshift(rec);
-    flights = flights.slice(0, 120);
-    saveFlights();
-    if (useServerFlights) {
-      fetch('/api/flights', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rec),
-      }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
-        .catch(() => setActionStatus(() => tr('Benchmark saved in this browser. Server save failed.', '基准测试已保存在此浏览器，写入座舱服务失败。'), true));
-    }
-    setStats(rec);
+    saveBenchmark(rec);
     setStatus(() => tr('Complete · Decode {0} tok/s · Prefill {1} tok/s{2}', '完成 · 解码 {0} tok/s · 预填充 {1} tok/s{2}',
       fTps(rec.tgRate), fTps(rec.ppRate), rec.doneReason === 'length' ? tr(' · Output token limit reached', ' · 已达到输出 token 上限') : ''));
   } catch (error) {
+    // A partially read stream has no final counters. Save only the observed
+    // timing and completion state, never partial text, error details or a
+    // different task's draft counters.
+    if (flight.t0 > 0) {
+      saveBenchmark({start:flight.t0Wall, end:Date.now(), wallMs:performance.now()-flight.t0,
+        requestId:'browser-'+Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16).padStart(8,'0')).join(''),
+        model, cold, think, ctx:ctx?+ctx:null,
+        quantization:modelQuants.get(model), doneReason:ctrl.signal.aborted?'cancelled':'error',
+        ttft:flight.tFirst == null ? null : (flight.tFirst-flight.t0)/1000,
+        drafts:{status:ctrl.signal.aborted?'cancelled':'unavailable',source:'none',confidence:'none'}});
+    }
     if (ctrl.signal.aborted) setStatus(() => tr('Aborted', '已中止'));
     else { setStatus(() => tr('Request failed', '请求失败')); appendChunk('\n' + error.message, 'err'); }
   } finally {
@@ -3249,6 +3404,7 @@ function insertBatchResult(result) {
     : tr('{0} · TTFT {1} · Cached tokens {2} · Output tokens {3}', '{0} · 首 token {1} · 缓存命中 {2} token · 输出 {3} token',
       batchTime(result.elapsed_ms), batchTime(result.ttft_ms), fNum(result.cached_tokens), fNum(result.decoded)) + queue;
   if (result.done_reason === 'length') item.append(tr(' · Output limit reached', ' · 已达输出上限'));
+  if (result.reused_from == null && result.drafts) item.append(' · ' + label('draftColumn') + ' ' + draftLabel(result.drafts));
   if (result.thinking) {
     const thought = document.createElement('details'), title = document.createElement('summary');
     title.textContent = label('thinking');
@@ -3490,7 +3646,16 @@ $('#pl-unload').onclick = async () => {
 
 setLayout(savedPreference('layout'));
 applyLanguage(lang);
-boot();
+// A shareable fragment only opens a view. It cannot enqueue a benchmark.
+function openResearchLink() {
+  if (['#research', '#prefill', '#format', '#edits', '#rejected'].includes(location.hash) ||
+      $('#lab-dialog').open || $('#lab-btn').disabled) void openLab('speculation', null, true);
+}
+// Back/forward may switch the public sample and a local profile at the same
+// URL. The lab coalesces the corresponding popstate and hashchange events.
+window.addEventListener('popstate', openResearchLink);
+window.addEventListener('hashchange', openResearchLink);
+boot().then(openResearchLink);
 </script>
 </body>
 </html>

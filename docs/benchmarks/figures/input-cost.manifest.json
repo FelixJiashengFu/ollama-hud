@@ -1,0 +1,14 @@
+{
+  "figure": "input-cost",
+  "method": "Measured prompt tokens, median wall time and first text, compared with per-pair wall and decode ratios. Whiskers indicate observed ranges.",
+  "sizes_inches": [
+    12.0,
+    7.0
+  ],
+  "matplotlib": "3.11.2",
+  "numpy": "2.5.5",
+  "png_dpi": 200,
+  "sources": {
+    "rtx2080-input.json": "ac8573f9a46f6731ce9a7d0739145158245f72f1678fdb530e4e653431d49361"
+  }
+}

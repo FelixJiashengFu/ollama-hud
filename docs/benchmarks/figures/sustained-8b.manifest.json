@@ -1,0 +1,14 @@
+{
+  "figure": "sustained-8b",
+  "method": "One reading per request on its start time; missing values break the line. Separate y scales, no smoothing.",
+  "sizes_inches": [
+    12.0,
+    8.5
+  ],
+  "matplotlib": "3.11.2",
+  "numpy": "2.5.5",
+  "png_dpi": 200,
+  "sources": {
+    "stress-8b.json": "cb38a9fe33853290cfc10dc73445cb4dc1e8be11673b4107e19a87cde128ee73"
+  }
+}

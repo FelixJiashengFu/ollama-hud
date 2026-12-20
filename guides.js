@@ -64,10 +64,26 @@ window.HUD_GUIDES = {
       description: 'For edits that retain most of the input, a compatible runner can propose matching runs of tokens and verify them in groups. Free-form generation may be slower.',
       steps: [
         'Start a separate engine with the command below. The setting applies only to its local Ollama process. Keep only one runner active for unambiguous telemetry.',
-        'Select Local edit in Test Flight and run it. In Layer & cache allocation, look for ngram-simple and the last reported accepted and proposed token counts.',
-        'Compare a warm run against a separate launch without --speculative. Check output text, output length and total time. Some Ollama versions or backends may ignore this experimental setting.'
+        'Select Local edit in Test Flight and run it. Check Layer & cache allocation for ngram-simple. Its last-reported counts are only a runner observation. Select Drafts in the flight log to inspect a specific request.',
+        'In Research Lab, open HUD telemetry for task IDs, ports, slots, attribution and per-request draft counters. Parallel requests can make attribution ambiguous. A missing report cannot establish zero proposals.',
+        'Acceptance is accepted tokens divided by proposed tokens. Rejection uses rejected tokens over the same denominator. Both are N/A for zero proposals. Contribution uses final output tokens as the denominator and requires independent proof of inclusion.'
       ],
       command: 'ollama-hud launch --speculative --open',
+      links: []
+    },
+    {
+      id: 'research',
+      title: 'Run a speculation A/B test',
+      description: 'Research Lab compares actual elapsed time with N-gram speculation off and on. Published measurements are clearly labeled. Replay cannot launch new experiments.',
+      steps: [
+        'Open Research Lab with Alt + L. In the live Rust HUD, choose New experiment and the Speculative A/B template. Start with one local model, JSON editing, one context length and six repetitions. For a full copy, try the 512-token formatting control.',
+        'Review the synthetic prompts, memory and time limits. Keep the machine idle and start the experiment. The HUD runs each arm in isolation, warms it up and checks the observed runner settings. You can pause or cancel the queue.',
+        'In Speculation, filter by model and workload. Each point represents a verified pair. Its x value is measured acceptance. Its y value is baseline wall time divided by speculative wall time. Values above 1× are faster. Zero proposals have their own rows.',
+        'Hover or use the arrow keys to inspect points, then click or press Enter to review both requests. The selector inside a pair lets you inspect overlapping points. Check output length, cache reuse and correctness. Export the plot as SVG or PNG.',
+        'In Experiments, select a saved experiment and export the complete JSON, request CSV, standalone HTML or reusable configuration. The command below expects the exported experiment.json and the same installed models.',
+        'Check 2–6 completed experiments on the same hardware and backend, then choose Compare selected. This read-only view pools matching groups. In Regression, choose a baseline and candidate. Compare again after changes before saving the comparison JSON or CSV.'
+      ],
+      command: 'ollama-hud lab --config experiment.json',
       links: []
     },
     {
@@ -205,10 +221,26 @@ window.HUD_GUIDES = {
       description: '局部改写会保留大段原文。兼容的运行器可以尝试从已有文本中找到后续候选词元，由模型一次验证多个候选。自由写作可能变慢。',
       steps: [
         '用下方命令启动独立引擎，设置仅影响本次本机进程。同时存在多个运行器时，日志可能无法区分任务。',
-        '在「试飞基准测试」中选择「局部改写」并开始。在「层与缓存分配」中检查 ngram-simple 和最近一次报告的候选采纳数。',
-        '与去掉 --speculative 参数的热运行对比，检查答案、输出长度与耗时。部分 Ollama 版本或后端可能忽略此实验性选项。'
+        '在「试飞基准测试」中选择「局部改写」并开始。在「层与缓存分配」中检查 ngram-simple。最近一次报告只代表运行器的历史观测，点击试飞记录中的「草稿采纳」可查看指定请求。',
+        '在「研究实验室」的「座舱遥测」中核对任务 ID、端口、槽位、归属依据和逐请求计数。并发时可能归属不明。缺少日志不能认定为零候选。',
+        '采纳率为采纳数除以提出数，拒绝率为拒绝数除以提出数。没有提出草稿时两者均为 N/A。贡献率以最终输出 token 数为分母，只有确认采纳的 token 进入最终输出才计算。'
       ],
       command: 'ollama-hud launch --speculative --open',
+      links: []
+    },
+    {
+      id: 'research',
+      title: '运行投机解码 A/B 实验',
+      description: '研究实验室对比关闭和开启 N-gram 投机解码的真实耗时。已发布的测量数据单独标注。回放模式无法启动新实验。',
+      steps: [
+        '按 Alt + L 打开研究实验室。在实时 Rust 座舱中选择「新建实验」和「投机解码 A/B」模板。建议先选一个本机模型、JSON 修改、一个上下文长度和六轮重复。若要复测全文复制，可选 512 token 格式对照。',
+        '预览合成提示词，核对内存上限与时间预算。请在设备空闲时启动。座舱会隔离运行并统一预热各组，核对运行器实际设置。可在队列中暂停或取消。',
+        '在「投机解码」中按模型和任务筛选。每个点对应一组已验证配对。横轴为实测采纳率，纵轴为基线耗时除以投机耗时。高于 1× 表示加速。无候选的任务另行列出。',
+        '悬停或按方向键定位数据点，点击或按回车检查两次请求。点重合时可在详情顶部切换配对。核对输出长度、缓存复用和任务正确性。当前图表可导出 SVG 或 PNG。',
+        '在「实验管理」中选择已保存的实验，导出完整 JSON、逐请求 CSV、独立 HTML 或可复用配置。下方命令需要导出的 experiment.json 和相同的本地模型。',
+        '勾选同一硬件和后端的 2–6 个已完成实验，点击「对比所选实验」。只读视图会合并条件匹配的数据。在「回归检测」中选择基准和候选。修改条件后请再次对比，再保存本次对比的 JSON 或 CSV。'
+      ],
+      command: 'ollama-hud lab --config experiment.json',
       links: []
     },
     {

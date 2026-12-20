@@ -95,6 +95,12 @@ async function checkPlayback(url) {
 
 async function checkStream() {
   const page = await openPage();
+  const slotProof = await page.evaluate(() => {
+    const sample = {slotOk:true,slotCount:2};
+    return [true,false,undefined].map(slotSpeculative => slotSpeculation({...sample,slotSpeculative}).v)
+      .concat(slotSpeculation({slotOk:true}),slotSpeculation({...sample,slotOk:false}));
+  });
+  assert.deepEqual(slotProof, ['开启','关闭','N/A',null,null]);
   const placement = await page.evaluate(() =>
     ['MTL0_Mapped', 'MTL0', 'Metal', 'CPU_Mapped', 'CPU', 'CUDA0'].map(isGpuDev));
   assert.deepEqual(placement, [true, true, true, false, false, true]);

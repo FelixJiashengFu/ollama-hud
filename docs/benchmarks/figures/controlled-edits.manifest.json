@@ -1,0 +1,14 @@
+{
+  "figure": "controlled-edits",
+  "method": "Eight fixed 20-row edits. Observed per-request draft counts, acceptance and all measured paired speedups.",
+  "sizes_inches": [
+    12.5,
+    7.1
+  ],
+  "matplotlib": "3.11.2",
+  "numpy": "2.5.5",
+  "png_dpi": 200,
+  "sources": {
+    "rtx2080-edits.json": "356b944fd3c39a454e1c2db443769bf8c0991bb1e4ba399f2cde44837166e8b5"
+  }
+}

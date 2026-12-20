@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "ollama-hud"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1055,11 +1055,13 @@ dependencies = [
  "dirs",
  "futures-util",
  "if-addrs",
+ "libc",
  "qrcode",
  "rand 0.9.5",
  "ratatui",
  "regex",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sysinfo",

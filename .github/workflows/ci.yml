@@ -10,6 +10,37 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  research-lab:
+    name: Lab evidence and browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Independently audit recorded requests and paired ratios
+        run: |
+          python3 -m unittest discover -s tests -p 'test_audit_lab.py'
+          python3 tests/audit_lab.py docs/benchmarks/rtx2080-ab.json --min-per-group 6 --with-csv
+          python3 tests/audit_lab.py docs/benchmarks/rtx2080-input.json --min-per-group 6 --with-csv
+          python3 tests/audit_lab.py docs/benchmarks/rtx2080-format.json --min-per-group 6 --with-csv
+          python3 tests/audit_lab.py docs/benchmarks/rtx2080-edits.json --min-per-group 6 --with-csv
+          python3 tests/audit_lab.py docs/benchmarks/rtx2080-rejected.json --min-per-group 6 --with-csv
+          python3 tests/verify_evidence.py
+      - name: Offline chart, i18n and export unit tests
+        run: node --test tests/lab.mjs
+      - name: Test recorded data in Chromium without a GPU or Ollama
+        run: |
+          npm install --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.66.1
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node tests/web.mjs
+          node tests/lab-web.mjs
+
   check-and-test:
     name: Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -45,12 +76,17 @@ jobs:
 
       - name: Smoke test replay-info (Unix)
         if: runner.os != 'Windows'
-        run: ./target/release/ollama-hud replay-info demo/demo.json
+        run: |
+          ./target/release/ollama-hud replay-info demo/demo.json
+          ./target/release/ollama-hud replay-info demo/draft-flights.json
 
       - name: Smoke test replay-info (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\target\release\ollama-hud.exe replay-info demo/demo.json
+        run: |
+          .\target\release\ollama-hud.exe replay-info demo/demo.json
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          .\target\release\ollama-hud.exe replay-info demo/draft-flights.json
 
   minimum-rust:
     name: Minimum supported Rust

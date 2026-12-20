@@ -24,7 +24,8 @@ use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
 use crate::cli::{TuiArgs, TuiLanguage, TuiView, default_log_path, parse_ollama_host};
-use crate::models::{RunnerView, Snapshot};
+use crate::drafts::DraftStats;
+use crate::models::{RunnerView, Snapshot, TaskInfo};
 use crate::recorder::LoadedRecording;
 use crate::state::AppState;
 use crate::storage::FlightStore;
@@ -56,7 +57,8 @@ impl TuiView {
         match self {
             Self::Cockpit => Self::Focus,
             Self::Focus => Self::FlightLog,
-            Self::FlightLog => Self::Cockpit,
+            Self::FlightLog => Self::Drafts,
+            Self::Drafts => Self::Cockpit,
         }
     }
 
@@ -65,6 +67,7 @@ impl TuiView {
             Self::Cockpit => lang.text("Cockpit", "综合座舱"),
             Self::Focus => lang.text("Inference", "推理专注"),
             Self::FlightLog => lang.text("Flight log", "飞行日志"),
+            Self::Drafts => lang.text("Drafts", "草稿统计"),
         }
     }
 }
@@ -347,7 +350,12 @@ fn tui_loop(
         {
             screen.recording_active = st.inner.read().expect("state lock").recorder.is_active();
         }
-        screen.log_scroll = screen.log_scroll.min(snap.sorties.len().saturating_sub(1));
+        let count = if screen.view == TuiView::Drafts {
+            snap.runners.iter().map(|r| r.recent_tasks.len()).sum()
+        } else {
+            snap.sorties.len()
+        };
+        screen.log_scroll = screen.log_scroll.min(count.saturating_sub(1));
         terminal.draw(|f| draw_ui(f, &snap, &mut screen))?;
 
         if event::poll(tick)?
@@ -360,7 +368,10 @@ fn tui_loop(
                 KeyCode::Char('p' | 'P' | ' ') if k.kind == KeyEventKind::Press => {
                     screen.paused = !screen.paused;
                 }
-                KeyCode::Tab if k.kind == KeyEventKind::Press => screen.view = screen.view.next(),
+                KeyCode::Tab if k.kind == KeyEventKind::Press => {
+                    screen.view = screen.view.next();
+                    screen.log_scroll = 0;
+                }
                 KeyCode::Char('l' | 'L') if k.kind == KeyEventKind::Press => {
                     screen.lang = match screen.lang {
                         TuiLanguage::En => TuiLanguage::Zh,
@@ -439,6 +450,7 @@ fn draw_ui(f: &mut Frame, snap: &Snapshot, screen: &mut Screen) {
             draw_hud_center(f, body[1], snap, screen.spark.make_contiguous(), lang);
         }
         TuiView::FlightLog => draw_flight_log(f, body[1], snap, screen.log_scroll, lang),
+        TuiView::Drafts => draw_draft_log(f, body[1], snap, screen.log_scroll, lang),
     }
 
     let mut shortcuts = format!(
@@ -448,7 +460,7 @@ fn draw_ui(f: &mut Frame, snap: &Snapshot, screen: &mut Screen) {
         lang.text("[L] 中文", "[L] English"),
         lang.text("[Tab] Layout", "[Tab] 布局"),
     );
-    if screen.view == TuiView::FlightLog {
+    if matches!(screen.view, TuiView::FlightLog | TuiView::Drafts) {
         shortcuts.push_str(lang.text("  [↑/↓] Scroll", "  [↑/↓] 滚动"));
     }
     if screen.can_record {
@@ -844,6 +856,17 @@ fn draw_hud_center(f: &mut Frame, area: Rect, snap: &Snapshot, spark: &[u64], la
             C_CYAN,
         ));
     }
+    if let Some(r) = runner
+        && let Some(t) = if r.processing {
+            r.task.as_ref()
+        } else {
+            r.recent_tasks.first()
+        }
+    {
+        let label = format!("{} #{}", lang.text("Drafts", "草稿"), t.id);
+        let (value, color) = draft_label(t.drafts.as_ref(), lang);
+        lines.push(measure(&label, value, color));
+    }
     f.render_widget(Paragraph::new(lines), chunks[3]);
 }
 
@@ -942,6 +965,136 @@ fn draw_sys_panel(f: &mut Frame, area: Rect, snap: &Snapshot, lang: TuiLanguage)
         ));
     }
     f.render_widget(Paragraph::new(info), rows[2]);
+}
+
+fn draft_label(stats: Option<&DraftStats>, lang: TuiLanguage) -> (String, Color) {
+    let Some(d) = stats else {
+        return ("N/A".into(), C_MUTED);
+    };
+    match d.status.as_str() {
+        "measured" => match (d.accepted, d.generated, d.acceptance) {
+            (Some(a), Some(g), Some(p)) if g > 0 && a <= g => {
+                (format!("{a}/{g} {:.1}%", 100.0 * p), C_HUD)
+            }
+            (Some(0), Some(0), _) => ("0/0 N/A".into(), C_CYAN),
+            _ => ("N/A".into(), C_MUTED),
+        },
+        "ambiguous" => (lang.text("Ambiguous", "归属不明").into(), C_AMBER),
+        "cancelled" => (lang.text("Cancelled", "已取消").into(), C_AMBER),
+        "invalid" => (lang.text("Invalid", "无效").into(), C_RED),
+        "truncated" => (lang.text("Incomplete", "记录不全").into(), C_AMBER),
+        _ => ("N/A".into(), C_MUTED),
+    }
+}
+
+fn draw_draft_log(f: &mut Frame, area: Rect, snap: &Snapshot, scroll: usize, lang: TuiLanguage) {
+    let ambiguous = snap
+        .runners
+        .iter()
+        .any(|r| r.draft_status.as_deref() == Some("ambiguous"));
+    let title = if ambiguous {
+        lang.text(
+            "Draft history · multiple runners, unlabelled events omitted",
+            "草稿历史 · 多运行器，已略过归属不明的事件",
+        )
+    } else {
+        lang.text(
+            "Draft history · accepted/proposed · HUD observation time",
+            "草稿历史 · 采纳数/提出数 · 座舱观测时间",
+        )
+    };
+    let block = panel(
+        format!(" {title} "),
+        if ambiguous { C_AMBER } else { C_DIM },
+    );
+    let mut tasks: Vec<&TaskInfo> = snap.runners.iter().flat_map(|r| &r.recent_tasks).collect();
+    tasks.sort_by_key(|t| std::cmp::Reverse(t.observed_at));
+    if tasks.is_empty() {
+        f.render_widget(
+            Paragraph::new(lang.text(
+                "N/A · No task-scoped log evidence available.",
+                "N/A · 暂无可归属到单个任务的日志。",
+            ))
+            .block(block)
+            .style(Style::default().fg(C_MUTED)),
+            area,
+        );
+        return;
+    }
+    let detailed = area.width >= 98;
+    let mut columns = vec![
+        (lang.text("Port", "端口"), 6),
+        (lang.text("Task", "任务"), 8),
+        (lang.text("Slot", "槽位"), 4),
+        (lang.text("Accept/Propose", "采纳/提出"), 19),
+        (lang.text("Reject", "拒绝"), 6),
+    ];
+    if detailed {
+        columns.extend([
+            (lang.text("Output", "输出"), 7),
+            ("tok/s", 7),
+            (lang.text("Seen", "观测"), 8),
+            (lang.text("Source", "来源"), 15),
+        ]);
+    }
+    let header = Row::new(columns.iter().map(|(s, _)| *s))
+        .style(Style::default().fg(C_MUTED).add_modifier(Modifier::BOLD));
+    let rows = tasks
+        .into_iter()
+        .skip(scroll)
+        .take(area.height.saturating_sub(3) as usize)
+        .map(|t| {
+            let stats = t.drafts.as_ref();
+            let (label, color) = draft_label(stats, lang);
+            let mut cells = vec![
+                Cell::from(t.port.to_string()),
+                Cell::from(t.id.to_string()),
+                Cell::from(t.slot_id.map_or_else(|| "—".into(), |v| v.to_string())),
+                Cell::from(label).style(Style::default().fg(color)),
+                Cell::from(
+                    stats
+                        .filter(|d| d.status == "measured")
+                        .and_then(|d| d.rejected)
+                        .map_or_else(|| "—".into(), |n| n.to_string()),
+                ),
+            ];
+            if detailed {
+                let source = match stats.map(|d| d.source.as_str()) {
+                    Some("task_log") => lang.text("Task log", "任务日志"),
+                    Some("statistics_delta") => lang.text("Serial delta", "串行差值"),
+                    Some("task_log+statistics_delta") => lang.text("Log + delta", "日志及差值"),
+                    _ => "—",
+                };
+                let time = t
+                    .observed_at
+                    .and_then(|ts| Local.timestamp_millis_opt(ts).single())
+                    .map_or_else(|| "—".into(), |dt| dt.format("%H:%M:%S").to_string());
+                let rate = t
+                    .tg_tokens
+                    .zip(t.tg_ms)
+                    .filter(|(_, ms)| *ms > 0.0)
+                    .map_or_else(
+                        || "—".into(),
+                        |(n, ms)| format!("{:.1}", n as f64 * 1000.0 / ms),
+                    );
+                cells.extend([
+                    Cell::from(t.tg_tokens.map_or_else(|| "—".into(), |n| n.to_string())),
+                    Cell::from(rate),
+                    Cell::from(time),
+                    Cell::from(source),
+                ]);
+            }
+            Row::new(cells)
+        });
+    f.render_widget(
+        Table::new(
+            rows,
+            columns.into_iter().map(|(_, w)| Constraint::Length(w)),
+        )
+        .header(header)
+        .block(block),
+        area,
+    );
 }
 
 fn draw_flight_log(f: &mut Frame, area: Rect, snap: &Snapshot, scroll: usize, lang: TuiLanguage) {
@@ -1055,6 +1208,57 @@ fn draw_flight_log(f: &mut Frame, area: Rect, snap: &Snapshot, scroll: usize, la
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renders_bilingual_draft_history_and_distinguishes_zero_from_all_rejected() {
+        let lang = TuiLanguage::En;
+        assert_eq!(draft_label(None, lang).0, "N/A");
+        assert_eq!(
+            draft_label(Some(&DraftStats::from_counts(0, 0, "task_log")), lang).0,
+            "0/0 N/A"
+        );
+        assert_eq!(
+            draft_label(Some(&DraftStats::from_counts(5, 0, "task_log")), lang).0,
+            "0/5 0.0%"
+        );
+        assert_eq!(TuiView::FlightLog.next(), TuiView::Drafts);
+        assert_eq!(TuiView::Drafts.next(), TuiView::Cockpit);
+        let snap = Snapshot {
+            runners: vec![RunnerView {
+                recent_tasks: vec![TaskInfo {
+                    id: 7,
+                    port: 6000,
+                    slot_id: Some(1),
+                    drafts: Some(DraftStats::from_counts(320, 44, "task_log")),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for (language, title) in [(lang, "Draft history"), (TuiLanguage::Zh, "草稿历史")] {
+            for width in [60, 112] {
+                let backend = ratatui::backend::TestBackend::new(width, 8);
+                let mut term = Terminal::new(backend).unwrap();
+                term.draw(|f| draw_draft_log(f, f.area(), &snap, 0, language))
+                    .unwrap();
+                let text: String = term
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect();
+                // A full-width character occupies a glyph and a padding cell.
+                assert!(
+                    text.replace(' ', "").contains(&title.replace(' ', "")),
+                    "{text}"
+                );
+                assert!(text.contains("44/320"));
+                assert!(text.contains("276"));
+            }
+        }
+    }
 
     #[test]
     fn parses_unicode_sse_data_without_touching_partial_bytes() {

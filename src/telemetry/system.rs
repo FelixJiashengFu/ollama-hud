@@ -99,6 +99,76 @@ fn runner_port(args: &[std::borrow::Cow<'_, str>]) -> Option<u16> {
         .rfind(|&port| port > 0)
 }
 
+/// Redact at collection time, before command text can reach a snapshot,
+/// parsed flags, LAN client or recording. Client argv is never published.
+fn runner_command(args: &[std::borrow::Cow<'_, str>]) -> String {
+    let mut redact_next = false;
+    let mut out = Vec::with_capacity(args.len());
+    for arg in args {
+        if redact_next {
+            out.push("[redacted]".into());
+            redact_next = false;
+            continue;
+        }
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_ref(), false), |(f, _)| (f, true));
+        if matches!(
+            flag,
+            "--api-key"
+                | "--api-key-file"
+                | "--hf-token"
+                | "-hft"
+                | "--access-token"
+                | "--mcp-server"
+                | "--mcp-servers"
+                | "--model-url"
+                | "-mu"
+                | "--rpc-key"
+                | "--prompt"
+                | "-p"
+                | "--system-prompt"
+                | "-sys"
+                | "--chat-template"
+                | "--chat-template-kwargs"
+                | "--initial-prompt"
+                | "--json-schema"
+                | "--grammar"
+                | "--reasoning-budget-message"
+                | "--password"
+                | "--token"
+        ) {
+            if inline {
+                out.push(format!("{flag}=[redacted]"));
+            } else {
+                out.push(flag.to_owned());
+                redact_next = true;
+            }
+        } else if arg.contains(char::is_whitespace) {
+            out.push(format!("\"{arg}\""));
+        } else {
+            out.push(arg.to_string());
+        }
+    }
+    out.join(" ")
+}
+
+/// Resolve parentage within the same process snapshot. A private server's
+/// log cannot identify another service's runners even for the same digest.
+fn in_scope(mut pid: u32, root: Option<u32>, parent: impl Fn(u32) -> Option<u32>) -> bool {
+    let Some(root) = root else { return true };
+    for _ in 0..32 {
+        if pid == root {
+            return true;
+        }
+        match parent(pid) {
+            Some(next) if next != 0 && next != pid => pid = next,
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn is_ollama_process(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower == "ollama"
@@ -145,6 +215,7 @@ fn process_memory_and_threads(_pid: u32) -> (Option<u64>, Option<usize>) {
 }
 
 pub async fn run_system_collector(state: Arc<AppState>) {
+    let owner = state.private_ollama_pid;
     let process_kind = ProcessRefreshKind::nothing()
         .with_cpu()
         .with_memory()
@@ -225,6 +296,14 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                         continue;
                     }
                     let pid_u32 = pid.as_u32();
+                    if !in_scope(pid_u32, owner, |current| {
+                        let child = sys.process(sysinfo::Pid::from_u32(current))?;
+                        let id = child.parent()?;
+                        let parent = sys.process(id)?;
+                        (parent.start_time() <= child.start_time()).then(|| id.as_u32())
+                    }) {
+                        continue;
+                    }
                     let process_key = (pid_u32, proc_info.start_time());
                     alive_pids.insert(process_key);
 
@@ -235,18 +314,7 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                         .collect();
                     let role = classify_role(&name, args.get(1).map(|s| s.as_ref()));
                     let (port, cmd) = if role == "runner" {
-                        let cmd = args
-                            .iter()
-                            .map(|arg| {
-                                if arg.contains(char::is_whitespace) {
-                                    format!("\"{arg}\"")
-                                } else {
-                                    arg.to_string()
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        (runner_port(&args), Some(cmd))
+                        (runner_port(&args), Some(runner_command(&args)))
                     } else {
                         (None, None)
                     };
@@ -515,6 +583,57 @@ impl PlatformExtras {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_engine_excludes_peer_runners_and_unrelated_lab_jobs() {
+        // 1 owns private Ollama 10 and a separate test process 20.
+        // 30 is a second independent server with the same model.
+        let parent = |pid| match pid {
+            10 | 20 => Some(1),
+            11 => Some(10),
+            12 => Some(11),
+            21 => Some(20),
+            31 => Some(30),
+            _ => None,
+        };
+        for pid in [10, 11, 12] {
+            assert!(in_scope(pid, Some(10), parent));
+        }
+        for pid in [1, 20, 21, 30, 31, 99] {
+            assert!(!in_scope(pid, Some(10), parent));
+            assert!(in_scope(pid, None, parent));
+        }
+        assert!(!in_scope(42, Some(10), |p| Some(p ^ 1)));
+    }
+
+    #[test]
+    fn redacts_runner_keys_and_prompt_arguments_before_sampling() {
+        let args = [
+            "llama-server",
+            "--api-key",
+            "private-key",
+            "--hf-token=private-token",
+            "--chat-template",
+            "private template",
+            "--model",
+            "model path",
+            "--port=1234",
+            "--prompt=private text",
+            "-hft",
+            "private-access",
+            "--ctx-size",
+            "4096",
+        ]
+        .map(std::borrow::Cow::Borrowed);
+        let command = runner_command(&args);
+        assert!(!command.contains("private"));
+        let flags = crate::state::parse_flags(&command);
+        assert_eq!(flags["--ctx-size"], "4096");
+        assert_eq!(flags["--port"], "1234");
+        assert_eq!(flags["--model"], "model path");
+        assert_eq!(flags["--api-key"], "[redacted]");
+        assert_eq!(flags["--hf-token"], "[redacted]");
+    }
 
     #[test]
     fn detects_runner_subcommands_and_explicit_port_arguments() {
