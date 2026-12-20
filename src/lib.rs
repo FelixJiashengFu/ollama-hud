@@ -1,7 +1,9 @@
 pub mod auth;
+pub mod batch;
 pub mod bench;
 pub mod cli;
 pub mod energy;
+mod generate;
 pub mod log_parser;
 pub mod metrics;
 pub mod models;

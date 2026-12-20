@@ -9,7 +9,7 @@ use anyhow::Result;
 use axum::Extension;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, REFERRER_POLICY, SET_COOKIE,
 };
@@ -27,6 +27,7 @@ use tokio::sync::watch;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::auth::{DENIED_PAGE, extract_cookie_key, is_loopback, lan_addresses, render_qr_svg};
+use crate::batch::{Batch, BatchRequest, MAX_INPUT_BYTES};
 use crate::metrics::render_prometheus;
 use crate::models::{FlightRecord, HistoryPoint, Snapshot};
 use crate::playback::{PlaybackCommand, PlaybackStatus};
@@ -47,6 +48,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/replay", get(replay_trace).post(control_replay))
         .route("/api/snapshot", get(get_snapshot))
         .route("/api/health", get(get_health))
+        .route(
+            "/api/batch",
+            post(run_batch).layer(DefaultBodyLimit::max(MAX_INPUT_BYTES)),
+        )
         .route("/api/lan", get(get_lan))
         .route(
             "/api/flights",
@@ -154,14 +159,16 @@ async fn sse_stream(
         }
     });
 
-    Sse::new(first.chain(live).take_until(async move {
-        if let Some(Extension(mut shutdown)) = shutdown {
-            let _ = shutdown.wait_for(|done| *done).await;
-        } else {
-            std::future::pending::<()>().await;
-        }
-    }))
-    .keep_alive(KeepAlive::default().interval(Duration::from_secs(5)))
+    Sse::new(first.chain(live).take_until(wait_for_shutdown(shutdown)))
+        .keep_alive(KeepAlive::default().interval(Duration::from_secs(5)))
+}
+
+async fn wait_for_shutdown(shutdown: Option<Extension<watch::Receiver<bool>>>) {
+    if let Some(Extension(mut shutdown)) = shutdown {
+        let _ = shutdown.wait_for(|done| *done).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
 }
 
 async fn replay_trace(
@@ -214,6 +221,7 @@ async fn get_health(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({
         "ok": true,
         "engine": "rust",
+        "batch": !state.replay_mode,
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -377,6 +385,56 @@ async fn get_metrics(State(state): State<Arc<AppState>>) -> Response {
         StatusCode::OK,
         [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
         body,
+    )
+        .into_response()
+}
+
+async fn run_batch(
+    State(state): State<Arc<AppState>>,
+    shutdown: Option<Extension<watch::Receiver<bool>>>,
+    Json(request): Json<BatchRequest>,
+) -> Response {
+    let error = |code, message: &str| (code, Json(json!({"error": message}))).into_response();
+    if state.replay_mode {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Batch is unavailable in replay mode",
+        );
+    }
+    let Ok(slot) = state.batch_slots.clone().try_acquire_owned() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "Another batch is running");
+    };
+    let batch = match Batch::new(request) {
+        Ok(batch) => batch,
+        Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+
+    // Poll one upstream generation per item. Dropping the body drops the
+    // in-flight request, the remainder of the queue and the semaphore permit.
+    let events = futures_util::stream::unfold(Some((batch, state, slot)), |cursor| async move {
+        let (mut batch, state, slot) = cursor?;
+        let (line, next) = match batch.next(&state.http, &state.ollama_url).await {
+            Ok(Some(item)) => (serde_json::to_string(&item), Some((batch, state, slot))),
+            Ok(None) => (serde_json::to_string(&batch.summary()), None),
+            Err(e) => (
+                serde_json::to_string(&json!({"error":format!("{e:#}")})),
+                None,
+            ),
+        };
+        Some((
+            line.map(|mut s| {
+                s.push('\n');
+                s
+            }),
+            next,
+        ))
+    });
+    (
+        [
+            (CONTENT_TYPE, "application/x-ndjson"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        Body::from_stream(events.take_until(wait_for_shutdown(shutdown))),
     )
         .into_response()
 }

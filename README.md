@@ -7,6 +7,8 @@
 
 Ollama HUD is a Rust telemetry dashboard for Ollama. Use the Web cockpit or terminal UI to see whether a request is loading, processing its prompt or generating tokens. Compare decode throughput and time to first token, inspect GPU memory and KV-cache placement when exposed by the runtime, and capture a replay to investigate the same session later. [Ollama](https://ollama.com/)
 
+The live Rust HUD supports [preloading and batch inference](#preload-and-batch-inference) with elapsed time and cache counters for comparing scheduling policies.
+
 ## What a recording can tell you
 
 ![English Cockpit view during the recorded Gemma 4 decode phase, with throughput, context, and GPU memory on the main flight display](docs/views/cockpit.webp)
@@ -101,6 +103,23 @@ The static demo has a private browser clock. In Rust replay mode all authorized 
 The screenshots show the same peak decode frame from the bundled file. [Open the replay demo](https://felixjiashengfu.github.io/ollama-hud/)
 
 ## Practical workflows
+
+### Preload and batch inference
+
+In **Bench Lab → Test Flight**, select a model and context, clear **Cold start** and click **Preload · 10 min** to load the model while you prepare a prompt. Loading costs time and memory. Subsequent requests or memory pressure can change the requested idle period. [Ollama model residency](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately)
+
+For **multiple questions about the same documents**, expand **Batch inference · Prefix reuse** and click **Load example**. Alternatively, separate 1–64 independent prompts with `---` on a line by itself. Place the document before the question and allow enough context for each full prompt and answer. Ollama generates every answer. The HUD displays them in input order and can save the results as JSON, including any thinking text.
+
+The Rust scheduler compares the sum of shared prefix lengths for adjacent prompts in input and lexical order. It switches to lexical order when that increases the sum by at least 128 bytes. It sends one request at a time. Actual cache hits depend on Ollama. Long prompts with short answers have the most to gain. If the runner already holds all documents, the difference may be small. This only affects batches submitted here. Other clients, model files and `bench` keep their existing behavior.
+
+The CLI takes a UTF-8 JSON array of strings. The first command below only creates sample data.
+
+```sh
+python3 tests/perf_batch.py --print-input > prompts.json
+ollama-hud batch --model qwen2.5:0.5b --input prompts.json --ctx 2048 --max-tokens 16 --seed 42 > answers.json
+```
+
+Use `--order input` for the baseline. The default is `--order prefix`. Compare from the same starting cache state. A fixed seed helps with comparisons, although results can still vary. See [measurements and reproduction steps](PERF.md#batch-inference). If an upstream request fails, the CLI exits nonzero and writes completed results with `summary.done=false`.
 
 ### Measure prompt processing and generation separately
 
@@ -211,6 +230,7 @@ Use the address printed on startup. These routes are served by the Rust engine. 
 | Method | Route | Data or action |
 | --- | --- | --- |
 | GET | `/api/health` | Engine version, platform, uptime, recording state and Ollama reachability. |
+| POST | `/api/batch` | Live Rust HUD only. Send `{"model":"qwen2.5:0.5b","prompts":["one","two"],"max_tokens":128}` with optional `order`, `ctx`, `seed`, `think`. NDJSON returns one completed result per line with its zero-based `index`, then `done:true` or `error`. Limits are 8 MiB of input and 16 MiB of generated text per batch. Concurrent batches get 429. Disconnect to cancel remaining work. |
 | GET | `/api/snapshot` | Current telemetry as JSON. |
 | GET | `/api/stream` | Initial snapshot followed by live server-sent events. Live interval defaults to 250 ms. Replay suppresses repeated frames and reports control changes. |
 | GET | `/api/replay` | Replay trace of `[offsetMs, decodeTokPerSec]` pairs. The current clock is in `engine.playback` on snapshots. |
@@ -284,7 +304,7 @@ cargo run --locked -- replay-info demo/demo.json
 | CLI, serving and terminal UI | [cli.rs](src/cli.rs) · [server.rs](src/server.rs) · [tui.rs](src/tui.rs) |
 | Sampling and runtime state | [telemetry](src/telemetry) · [log_parser.rs](src/log_parser.rs) · [state.rs](src/state.rs) |
 | Flight log and replay | [storage.rs](src/storage.rs) · [recorder.rs](src/recorder.rs) · [demo.json](demo/demo.json) |
-| Timing, energy and integration | [bench.rs](src/bench.rs) · [energy.rs](src/energy.rs) · [metrics.rs](src/metrics.rs) |
+| Timing, energy and integration | [batch.rs](src/batch.rs) · [bench.rs](src/bench.rs) · [energy.rs](src/energy.rs) · [metrics.rs](src/metrics.rs) |
 | UI and release checks | [index.html](index.html) · [Guide content](guides.js) · [integration tests](tests/integration.rs) · [CI](.github/workflows/ci.yml) |
 
 [MIT License](LICENSE) © 2026 Jiasheng Fu

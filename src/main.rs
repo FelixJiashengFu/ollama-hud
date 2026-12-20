@@ -6,6 +6,7 @@ use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
 use ollama_hud::auth::{lan_addresses, load_or_create_key};
+use ollama_hud::batch::run_batch;
 use ollama_hud::bench::run_bench;
 use ollama_hud::cli::{
     Cli, Command, ServeArgs, default_data_dir, default_log_path, parse_ollama_host,
@@ -36,6 +37,7 @@ async fn main() -> Result<()> {
         None => run_serve(cli.serve).await,
         Some(Command::Tui(args)) => run_tui(args).await,
         Some(Command::Bench(args)) => run_bench(args).await,
+        Some(Command::Batch(args)) => run_batch(args).await,
         Some(Command::ReplayInfo { path }) => {
             let summary = summarize_recording(&path)?;
             println!("{}", serde_json::to_string_pretty(&summary)?);

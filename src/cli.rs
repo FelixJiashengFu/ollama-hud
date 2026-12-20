@@ -26,6 +26,8 @@ pub enum Command {
     Tui(TuiArgs),
     /// Run an automated reproducible benchmark suite against Ollama
     Bench(BenchArgs),
+    /// Run independent prompts with prefix reuse, writing JSON in input order
+    Batch(BatchArgs),
     /// Inspect a recorded telemetry JSON file (e.g. demo/demo.json)
     ReplayInfo {
         /// Path to the recorded JSON telemetry file
@@ -188,6 +190,53 @@ pub struct BenchArgs {
     /// Save benchmark results as CSV
     #[arg(long)]
     pub csv: Option<PathBuf>,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum, serde::Deserialize, serde::Serialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum BatchOrder {
+    /// Group long shared prefixes to help Ollama reuse prompt evaluations
+    #[default]
+    Prefix,
+    /// Send prompts in the original order (baseline)
+    Input,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct BatchArgs {
+    /// Ollama API base URL
+    #[arg(long, env = "OLLAMA_HOST", default_value = "127.0.0.1:11434")]
+    pub ollama: String,
+
+    /// Installed Ollama model
+    #[arg(short, long)]
+    pub model: String,
+
+    /// UTF-8 JSON array of 1–64 prompt strings (up to 8 MiB)
+    #[arg(short, long)]
+    pub input: PathBuf,
+
+    /// Scheduling policy (output is always in input order)
+    #[arg(long, value_enum, default_value_t = BatchOrder::Prefix)]
+    pub order: BatchOrder,
+
+    /// Per-prompt output limit, 1–8192
+    #[arg(long, default_value_t = 256)]
+    pub max_tokens: u32,
+
+    /// Override the context window for all items
+    #[arg(long)]
+    pub ctx: Option<u32>,
+
+    /// Set the same sampling seed on each request for comparisons
+    #[arg(long)]
+    pub seed: Option<i32>,
+
+    /// Thinking mode
+    #[arg(long, value_enum, default_value_t = ThinkMode::Auto)]
+    pub think: ThinkMode,
 }
 
 pub fn parse_ollama_host(raw: &str) -> Result<String> {

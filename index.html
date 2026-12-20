@@ -117,7 +117,7 @@ canvas.layers { height: 46px; flex: none; margin: 2px 0 4px; }
 .btn.go { font-size: 13px; font-weight: 700; padding: 4px 14px; border-color: var(--hud); color: #001a0d; background: var(--hud); box-shadow: 0 0 12px var(--glow); }
 .btn.go:hover:not(:disabled) { background: #8dffc4; }
 .btn.abort { border-color: rgba(255, 77, 77, 0.6); color: var(--red); }
-#tf-status { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
+#tf-status { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; overflow-wrap: anywhere; }
 #tf-out {
   flex: 1; min-height: 36px; overflow: auto; background: #010503; border: 1px solid var(--line); border-radius: 3px;
   padding: 4px 6px; white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--text);
@@ -287,6 +287,20 @@ canvas.dials { height: 99px; }
 .tf #tf-out { min-height: 64px; max-height: 260px; }
 .tf .btn.go { color: var(--bg); }
 .tf .btn.go:hover:not(:disabled) { background: var(--hud); filter: brightness(1.15); }
+#batch { border-block-start: 1px solid var(--line); padding-top: 8px; }
+#batch > summary { cursor: pointer; color: var(--hud); font-weight: 600; font-size: 13px; }
+#batch > :not(summary) { margin: 7px 0 0; }
+#batch p, #batch-status, #batch-results { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#batch-prompts { display: block; height: 128px; }
+#batch-seed[type=number] { width: 15ch; }
+#batch-status { color: var(--hud); font-variant-numeric: tabular-nums; }
+#batch-status.bad { color: var(--red); }
+#batch-results li { padding: 6px 2px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+#batch-results { padding-inline-start: 30px; max-height: 300px; overflow: auto; }
+#batch-results li::marker { color: var(--hud); }
+#batch-results pre { margin: 3px 0 0; color: var(--text); white-space: pre-wrap; font: 13px/1.5 var(--mono); }
+#batch-results details { white-space: pre-wrap; }
+#batch-results summary { cursor: pointer; }
 .btn, .osb button { background: var(--input); min-height: 26px; }
 .osb button.on, .btn:hover:not(:disabled) { background: var(--surface-raised); box-shadow: none; }
 .stat b { font: 650 14px var(--mono); }
@@ -384,7 +398,7 @@ dialog::backdrop { background: #03090dc0; }
 
 @media (max-width: 1050px) {
   body .panel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  body[data-layout] .panel-grid > * { grid-column: auto; min-height: 290px; }
+  body[data-layout] .panel-grid > [data-panel] { grid-column: auto; min-height: 290px; }
   body[data-layout] .panel-grid > [data-panel="hud"],
   body[data-layout] .panel-grid > [data-panel="bench"],
   body[data-layout="operations"] .panel-grid > [data-panel="radar"] { grid-column: span 2; grid-row: auto; }
@@ -656,6 +670,7 @@ dialog::backdrop { background: #03090dc0; }
       </div>
       <div class="tf-row">
         <button class="btn go" id="tf-go" data-text="run">Run ▶</button>
+        <button class="btn" id="tf-warm" disabled data-text="warm" data-title="warmTip">Preload</button>
         <button class="btn abort" id="tf-abort" disabled data-text="abort">Abort ■</button>
         <span id="tf-status" role="status" data-text="ready">Ready</span>
       </div>
@@ -670,6 +685,30 @@ dialog::backdrop { background: #03090dc0; }
         <div class="stat"><small data-text="energy">Measured energy</small><b id="st-energy">&mdash;</b></div>
         <div class="stat"><small data-text="efficiency">Efficiency (tok/J)</small><b id="st-eff">&mdash;</b></div>
       </div>
+      <details id="batch" hidden>
+        <summary data-text="batchTitle">Batch inference · Prefix reuse</summary>
+        <p id="batch-help" data-text="batchHelp"></p>
+        <div class="tf-row">
+          <label><span data-text="batchOrder">Schedule</span>
+            <select id="batch-order">
+              <option value="prefix" data-text="batchPrefix">Group by prefix</option>
+              <option value="input" data-text="batchInput">Input order</option>
+            </select>
+          </label>
+          <label data-title="batchSeedTip"><span data-text="batchSeed">Seed</span>
+            <input id="batch-seed" type="number" min="0" max="2147483647" step="1" data-placeholder="default">
+          </label>
+          <button class="btn" id="batch-example" data-text="batchExample">Load example</button>
+        </div>
+        <textarea id="batch-prompts" spellcheck="false" autocomplete="off" data-label="batchPrompts" data-placeholder="batchPlaceholder" aria-describedby="batch-help"></textarea>
+        <div class="tf-row">
+          <button class="btn go" id="batch-run" disabled data-text="batchRun">Run batch ▶</button>
+          <button class="btn abort" id="batch-abort" disabled data-text="abort">Abort ■</button>
+          <button class="btn" id="batch-download" disabled data-text="batchDownload">Save results · JSON</button>
+        </div>
+        <div id="batch-status" role="status"></div>
+        <ol id="batch-results" hidden tabindex="0" data-label="batchResults"></ol>
+      </details>
       <section id="compare" hidden>
         <h3><span data-text="compareRuns">Compare benchmarks</span><small data-text="delta">B relative to A</small></h3>
         <div class="run-select">
@@ -799,6 +838,21 @@ const STRINGS = {
   context: ["Context", "上下文"],
   coldTip: ["Unload the model before measuring the next request.", "测量前先卸载模型。"],
   cold: ["Cold start", "冷启动"],
+  warm: ["Preload · 10 min", "预热 · 10 分钟"],
+  warmTip: ["Load the selected model and context without sending a prompt. Turn off cold start first.", "按所选上下文加载模型，不发送提示词。请先取消冷启动。"],
+  batchTitle: ["Batch inference · Prefix reuse", "批量推理 · 前缀复用"],
+  batchHelp: ["Separate up to 64 prompts with --- on its own line. Grouping prompts with the same opening can reuse cached input. Uses the settings above without a cold start. Results stay in input order.", "用单独一行 --- 分隔提示词，最多 64 条。把开头相同的请求排在一起，有机会复用输入缓存。沿用上方设置，跳过冷启动。结果按输入顺序显示。"],
+  batchOrder: ["Schedule", "调度方式"],
+  batchPrefix: ["Group by prefix", "按前缀分组"],
+  batchInput: ["Input order", "按输入顺序"],
+  batchSeed: ["Seed", "种子"],
+  batchSeedTip: ["Use the same seed for both schedules to reduce sampling variation.", "对比两种调度方式时使用相同的整数种子，可减少采样差异。"],
+  batchExample: ["Load example", "填入示例"],
+  batchPrompts: ["Batch prompts", "批量提示词"],
+  batchPlaceholder: ["Document A and question 1\n---\nDocument B and question 1\n---\nDocument A and question 2", "文档 A 和问题 1\n---\n文档 B 和问题 1\n---\n文档 A 和问题 2"],
+  batchRun: ["Run batch ▶", "批量运行 ▶"],
+  batchDownload: ["Save results · JSON", "保存结果 · JSON"],
+  batchResults: ["Batch results in input order", "按输入顺序排列的批量结果"],
   run: ["Run ▶", "开始 ▶"],
   abort: ["Abort ■", "中止 ■"],
   ready: ["Ready", "就绪"],
@@ -916,6 +970,7 @@ function applyLanguage(value) {
   showPlayer();
   renderAlerts();
   renderStatus();
+  renderBatch();
   renderActionStatus();
   renderMode();
   if (activePreset) applyPreset(activePreset, false);
@@ -1016,7 +1071,7 @@ function saveFlights() {
 // With the local server: live SSE. Without it (GitHub Pages / Hugging Face Space): replay demo/demo.json.
 const REPO = 'https://github.com/FelixJiashengFu/ollama-hud';
 let MODE = 'initial', streamLost = false, demoMissing = false;
-let liveReady = false, useServerFlights = false;
+let liveReady = false, useServerFlights = false, batchAvailable = false;
 
 async function fetchJson(url, options) {
   const response = await fetch(url, options);
@@ -1033,6 +1088,7 @@ async function boot() {
   if (history.status === 'fulfilled' && Array.isArray(history.value)) {
     hist = history.value;
     MODE = health.status === 'fulfilled' && health.value?.replay ? 'replay' : 'live';
+    batchAvailable = health.status === 'fulfilled' && health.value?.batch === true;
     renderMode();
     startLive();
   } else {
@@ -1099,6 +1155,7 @@ function renderMode() {
   const readonly = MODE !== 'live';
   document.body.dataset.mode = MODE;
   for (const el of document.querySelectorAll('.tf-row, #tf-prompt, #tf-out')) el.hidden = readonly;
+  $('#batch').hidden = readonly || !batchAvailable;
   $('#log-clear').hidden = readonly;
   $('#demo-note').hidden = !readonly || MODE === 'initial';
   $('#demo-note').innerHTML = MODE === 'demo'
@@ -2709,12 +2766,23 @@ function renderModelPlaceholder() {
   if (select.options.length !== 1 || select.options[0].text !== text) select.replaceChildren(new Option(text, ''));
 }
 
+// Keep preloads, batches and manual unloads out of single-flight statistics.
+let warmCtrl = null, batchCtrl = null, unloading = false;
 function renderModelControls() {
   const connected = MODE === 'live' && !streamLost && !!D?.link.ok;
-  $('#tf-go').disabled = !connected || !modelsAvailable || flight.active;
-  $('#tf-abort').disabled = !flight.active;
-  $('#tf-refresh').disabled = !connected || modelsLoading || flight.active;
+  const busy = flight.active || !!warmCtrl || !!batchCtrl || unloading;
+  const ready = connected && modelsAvailable && !busy && !modelsLoading;
+  $('#tf-go').disabled = !ready;
+  $('#tf-warm').disabled = !ready || $('#tf-cold').checked;
+  $('#tf-abort').disabled = !flight.active && !warmCtrl;
+  $('#tf-refresh').disabled = !connected || modelsLoading || busy;
+  $('#pl-unload').disabled = !connected || busy;
+  $('#batch-run').disabled = !batchAvailable || !ready;
+  $('#batch-abort').disabled = !batchCtrl;
+  $('#batch-seed').disabled = !!batchCtrl;
+  $('#batch-example').disabled = $('#batch-order').disabled = $('#batch-prompts').readOnly = !!batchCtrl;
 }
+$('#tf-cold').onchange = renderModelControls;
 
 async function loadModelList() {
   if (MODE !== 'live' || modelsLoading) return;
@@ -2776,13 +2844,38 @@ function setStats(r) {
   $('#st-eff').textContent = r.energyJ > 0 && r.decoded != null ? fEff(r.decoded / r.energyJ) : '—';
 }
 
-async function generate(body, signal) {
-  const response = await fetch('/ollama/api/generate', {
+async function postInference(path, body, signal) {
+  const response = await fetch(path, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status} · ${(await response.text()).slice(0, 1000)}`);
   return response;
 }
+const generate = (body, signal) => postInference('/ollama/api/generate', body, signal);
+
+$('#tf-warm').onclick = async () => {
+  const model = $('#tf-model').value, ctx = $('#tf-ctx').value;
+  if ($('#tf-warm').disabled || !model) return;
+  const body = { model, stream: false, keep_alive: '10m' };
+  if (ctx) body.options = { num_ctx: +ctx };
+  warmCtrl = new AbortController();
+  renderModelControls();
+  setStatus(() => tr('Preloading {0}…', '正在预热 {0}…', model));
+  const start = performance.now();
+  try {
+    const signal = AbortSignal.any([warmCtrl.signal, AbortSignal.timeout(120000)]);
+    const result = await (await generate(body, signal)).json();
+    if (result.error || result.done !== true) throw new Error(result.error || tr('Incomplete response', '响应不完整'));
+    const elapsed = (performance.now() - start) / 1000;
+    setStatus(() => tr('Preloaded {0} in {1}', '已预热 {0} · 用时 {1}', model, fSec(elapsed)));
+  } catch (error) {
+    if (warmCtrl.signal.aborted) setStatus(() => tr('Aborted', '已中止'));
+    else setStatus(() => tr('Preload failed · {0}', '预热失败 · {0}', error.message));
+  } finally {
+    warmCtrl = null;
+    renderModelControls();
+  }
+};
 
 async function waitUnloaded(model, signal) {
   const deadline = Date.now() + 20000;
@@ -2796,9 +2889,34 @@ async function waitUnloaded(model, signal) {
   throw new Error(tr('The model did not unload within 20 seconds.', '模型在 20 秒内未完成卸载。'));
 }
 
-async function streamFlight(res) {
+async function readNdjson(res, consume, maxChars = 8_000_000) {
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '', final, pendingFrame = 0;
+  let buffer = '';
+  function parseLine(line) {
+    if (!line.trim()) return;
+    const chunk = JSON.parse(line);
+    if (chunk.error) throw new Error(chunk.error);
+    consume(chunk);
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      if (buffer.length > maxChars) throw new Error(tr('The response exceeded the stream buffer limit.', '响应超出流式缓冲区上限。'));
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) parseLine(line);
+    }
+    parseLine(buffer);
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function streamFlight(res) {
+  let final, pendingFrame = 0;
   const chunks = [];
   // Measure arrivals immediately. Read scroll geometry once per paint and
   // flush the last batch synchronously on completion, error or abort.
@@ -2820,10 +2938,7 @@ async function streamFlight(res) {
     else chunks.push({text, kind});
     if (!pendingFrame) pendingFrame = requestAnimationFrame(flush);
   }
-  function consume(line) {
-    if (!line.trim()) return;
-    const chunk = JSON.parse(line);
-    if (chunk.error) throw new Error(chunk.error);
+  function consume(chunk) {
     if (chunk.thinking || chunk.response) {
       const now = performance.now();
       flight.tFirst ??= now;
@@ -2834,20 +2949,9 @@ async function streamFlight(res) {
     if (chunk.done) final = chunk;
   }
   try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
-      if (buffer.length > 8_000_000) throw new Error(tr('The response exceeded the stream buffer limit.', '响应超出流式缓冲区上限。'));
-      const lines = buffer.split('\n');
-      buffer = lines.pop();
-      for (const line of lines) consume(line);
-    }
-    consume(buffer);
+    await readNdjson(res, consume);
   } finally {
     flush();
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
   }
   if (!final) throw new Error(tr('The stream ended without final Ollama statistics.', '响应流已结束，未收到 Ollama 的最终统计。'));
   return final;
@@ -2857,8 +2961,13 @@ const perSecond = (count, ns) => Number.isFinite(count) && ns > 0 ? count / (ns 
 const elapsedSeconds = (ns) => Number.isFinite(ns) ? ns / 1e9 : null;
 const energyUsed = (start, end) => Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
 
+function selectedThink() {
+  const value = $('#tf-think').value;
+  return value === 'auto' ? undefined : value === 'on' ? true : value === 'off' ? false : value;
+}
+
 $('#tf-go').onclick = async () => {
-  if (flight.active || MODE !== 'live' || !D?.link.ok || streamLost) return;
+  if ($('#tf-go').disabled) return;
   const model = $('#tf-model').value, prompt = $('#tf-prompt').value.trim();
   if (!model || !prompt) { setStatus(() => tr('Select a model and enter a prompt.', '请选择模型并填写提示词。')); return; }
   const think = $('#tf-think').value;
@@ -2866,8 +2975,7 @@ $('#tf-go').onclick = async () => {
   const cold = $('#tf-cold').checked;
   const maxInput = $('#tf-max');
   if (!maxInput.checkValidity() || !maxInput.value) { maxInput.reportValidity(); return; }
-  const body = { model, prompt, stream: true, options: { num_predict: +maxInput.value } };
-  if (think !== 'auto') body.think = think === 'on' ? true : think === 'off' ? false : think;
+  const body = { model, prompt, stream: true, think: selectedThink(), options: { num_predict: +maxInput.value } };
   if (ctx) body.options.num_ctx = +ctx;
 
   const ctrl = new AbortController();
@@ -2924,7 +3032,126 @@ $('#tf-go').onclick = async () => {
     updateLog();
   }
 };
-$('#tf-abort').onclick = () => flight.ctrl?.abort();
+$('#tf-abort').onclick = () => (flight.ctrl ?? warmCtrl)?.abort();
+
+// ---------------------------------------------------------------- independent prompts, shared prefix scheduling
+$('#batch-example').onclick = () => {
+  function report(name, count, offset) {
+    const rows = Array.from({ length: count }, (_, i) => {
+      const t = i + offset;
+      return tr('Hour {0} · {1} arrivals, {2} departures, mean delay {3} minutes, visibility {4} km.',
+        '第 {0} 小时 · 到港 {1} 班，离港 {2} 班，平均延误 {3} 分钟，能见度 {4} 公里。',
+        i + 1, 12 + t % 11, 14 + t % 9, 3 * t % 17, 6 + t % 5);
+    });
+    return [name, ...rows].join('\n');
+  }
+  const reference = report(tr('Regional reference · Sample data', '区域参考记录 · 模拟数据'), 24, 0);
+  const north = report(tr('North airport', '北区机场'), 12, 4);
+  const south = report(tr('South airport', '南区机场'), 12, 7);
+  const questions = [
+    tr('How many arrivals did the last airport have in hour 1? Reply with a number.', '最后一个机场第 1 小时到港多少班？只答数字。'),
+    tr('How many departures did the last airport have in hour 12? Reply with a number.', '最后一个机场第 12 小时离港多少班？只答数字。'),
+  ];
+  $('#batch-prompts').value = questions.flatMap(q => [north, south].map(station =>
+    [reference, station, q].join('\n\n'))).join('\n---\n');
+};
+
+let batchReport = null, batchStatus = () => '';
+function renderBatchStatus() {
+  $('#batch-status').textContent = batchStatus();
+  $('#batch-download').disabled = !batchReport?.summary;
+  $('#batch-results').hidden = !batchReport?.results.length;
+}
+function renderBatch() {
+  renderBatchStatus();
+  $('#batch-results').replaceChildren();
+  batchReport?.results.forEach(insertBatchResult);
+}
+function insertBatchResult(result) {
+  const list = $('#batch-results'), item = document.createElement('li');
+  item.value = result.index + 1;
+  item.dataset.index = result.index;
+  const ttft = result.ttft_ms == null ? '—' : fSec(result.ttft_ms / 1000);
+  item.textContent = tr('{0} · TTFT {1} · Cached tokens {2} · Output tokens {3}', '{0} · 首 token {1} · 缓存命中 {2} token · 输出 {3} token',
+    fSec(result.elapsed_ms / 1000), ttft, fNum(result.cached_tokens), fNum(result.decoded));
+  if (result.thinking) {
+    const thought = document.createElement('details'), title = document.createElement('summary');
+    title.textContent = label('thinking');
+    thought.append(title, result.thinking);
+    item.append(thought);
+  }
+  const text = document.createElement('pre');
+  text.textContent = result.response;
+  item.append(text);
+  const next = Array.from(list.children).find(el => el.value > item.value);
+  list.insertBefore(item, next ?? null);
+}
+
+$('#batch-run').onclick = async () => {
+  const seed = $('#batch-seed');
+  if ($('#batch-run').disabled || !$('#tf-max').reportValidity() || !seed.reportValidity()) return;
+  const model = $('#tf-model').value, order = $('#batch-order').value;
+  // Strip just the separator line and its two line breaks. Preserve all other whitespace.
+  const prompts = $('#batch-prompts').value.split(/^---$/m, 65).map((p, i, parts) =>
+    p.slice(i ? 1 : 0, i < parts.length - 1 ? -1 : undefined));
+  const total = prompts.length;
+  batchReport = null;
+  $('#batch-status').classList.remove('bad');
+  if (total > 64 || prompts.some(p => !p.trim())) {
+    batchStatus = () => tr('Batch failed · Enter 1–64 non-empty prompts.', '批量运行失败 · 请输入 1 至 64 条非空提示词。');
+    $('#batch-status').classList.add('bad');
+    renderBatch();
+    return;
+  }
+  const body = { model, order, prompts, max_tokens: +$('#tf-max').value, think: selectedThink() };
+  if (seed.value !== '') body.seed = seed.valueAsNumber;
+  if ($('#tf-ctx').value) body.ctx = +$('#tf-ctx').value;
+  batchCtrl = new AbortController();
+  const results = [];
+  let completed = 0, summary;
+  batchReport = { model, order, seed: body.seed, results };
+  batchStatus = () => tr('Completed {0} / {1}', '已完成 {0} / {1}', completed, total);
+  renderBatch();
+  renderModelControls();
+  try {
+    const res = await postInference('/api/batch', body, batchCtrl.signal);
+    await readNdjson(res, chunk => {
+      if (summary) throw new Error(tr('Unexpected data after summary', '汇总后出现多余数据'));
+      if (chunk.done === true) { summary = chunk; return; }
+      const i = chunk.index;
+      if (!Number.isInteger(i) || i < 0 || i >= total || results[i] || typeof chunk.response !== 'string') {
+        throw new Error(tr('Invalid batch result', '批量结果无效'));
+      }
+      results[i] = chunk;
+      completed++;
+      insertBatchResult(chunk);
+      renderBatchStatus();
+    }, 24 * 1024 * 1024); // The batch endpoint permits 16 MiB of output before JSON escaping.
+    if (!summary || completed !== total) throw new Error(tr('Incomplete batch', '批量响应不完整'));
+    batchReport.summary = summary;
+    const cached = results.every(r => Number.isFinite(r.cached_tokens))
+      ? results.reduce((sum, r) => sum + r.cached_tokens, 0) : null;
+    batchStatus = () => tr('Complete · {0} prompts · {1} · {2}', '完成 · {0} 条 · {1} · {2}', completed,
+      fSec(summary.elapsed_ms / 1000), summary.reordered ? tr('Grouped by prefix', '已按前缀分组') : tr('Input order', '保持输入顺序'))
+      + (cached == null ? '' : tr(' · {0} tokens reused', ' · 共复用 {0} token', fNum(cached)));
+  } catch (error) {
+    if (batchCtrl.signal.aborted) batchStatus = () => tr('Aborted · {0} / {1}', '已中止 · {0} / {1}', completed, total);
+    else {
+      batchStatus = () => tr('Batch failed · {0}', '批量运行失败 · {0}', error.message);
+      $('#batch-status').classList.add('bad');
+    }
+  } finally {
+    batchCtrl = null;
+    renderBatchStatus();
+    renderModelControls();
+  }
+};
+$('#batch-abort').onclick = () => batchCtrl?.abort();
+$('#batch-download').onclick = () => {
+  if (!batchReport?.summary) return;
+  const blob = new Blob([JSON.stringify(batchReport, null, 2)], { type: 'application/json' });
+  downloadBlob(blob, `ollama-batch-${dayStamp()}.json`);
+};
 
 // ---------------------------------------------------------------- phone access and local engine actions
 let actionText = () => '', actionError = false;
@@ -3018,9 +3245,9 @@ $('#rec-btn').onclick = async () => {
 
 $('#pl-unload').onclick = async () => {
   const model = D?.model?.name;
-  if (!model || MODE !== 'live' || streamLost) return;
-  const btn = $('#pl-unload');
-  btn.disabled = true;
+  if (!model || $('#pl-unload').disabled) return;
+  unloading = true;
+  renderModelControls();
   setActionStatus(() => tr('Unloading {0}…', '正在卸载 {0}…', model));
   try {
     const signal = AbortSignal.timeout(20000);
@@ -3030,7 +3257,8 @@ $('#pl-unload').onclick = async () => {
   } catch (error) {
     setActionStatus(() => tr('Could not unload {0} ({1}).', '无法卸载 {0}（{1}）。', model, error.message), true);
   } finally {
-    btn.disabled = false;
+    unloading = false;
+    renderModelControls();
   }
 };
 

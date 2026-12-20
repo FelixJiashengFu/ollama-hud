@@ -7,6 +7,8 @@
 
 Ollama 座舱是用 Rust 编写的 Ollama 遥测面板。在网页或终端里查看一次请求处于模型加载、提示词预填充还是逐词元解码阶段。你可以比较解码速度与首词元延迟，在运行时提供数据的情况下检查显存与 KV 缓存的分配情况，也可以录制会话留待复盘。[Ollama](https://ollama.com/)
 
+Rust 实时模式支持[模型预热与批量推理](#预热与批量推理)，可以直接比较原序与前缀分组的耗时和缓存命中量。
+
 ## 一段录制能告诉你什么
 
 ![英文驾驶舱回放 Gemma 4 的解码阶段，主仪表显示吞吐、上下文和显存用量](docs/views/cockpit.webp)
@@ -101,6 +103,23 @@ ollama run qwen3:4b
 四张截图均取自内置录制中采样解码速度最高的一帧。[打开网页回放演示](https://felixjiashengfu.github.io/ollama-hud/)
 
 ## 实用操作
+
+### 预热与批量推理
+
+在 **基准实验室 → 试飞基准测试** 中选好模型和上下文，取消勾选「冷启动」，点击 **预热 · 10 分钟**。座舱用空请求提前加载模型，你可以同时准备问题。预热需要时间和内存，后续请求或内存压力可能改变驻留时间。[Ollama 模型驻留说明](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately)
+
+**对同一组资料反复提问** 时，展开 **批量推理 · 前缀复用**，点击「填入示例」或用单独一行 `---` 分隔 1 至 64 条完整、相互独立的提示词。把原文放在问题前面，确保每条都能放入所选上下文。每条请求都交给 Ollama 重新生成。座舱按输入顺序显示答案，可导出 JSON。导出的文件可能含模型的思考文本。
+
+Rust 引擎比较原序和分组后相邻提示词的公共前缀总字节数。若分组至少能多复用 128 字节的相邻前缀，就按前缀顺序逐条发出请求。实际命中由 Ollama 决定。适合长输入、短回答，已缓存所有文档时收益可能很小。只作用于这里提交的批次，不会改动其他客户端的请求、模型参数文件或 `bench` 的执行顺序。
+
+命令行接受 UTF-8 JSON 字符串数组。下面第一条命令只生成示例输入，不会调用或卸载模型。
+
+```sh
+python3 tests/perf_batch.py --print-input > prompts.json
+ollama-hud batch --model qwen2.5:0.5b --input prompts.json --ctx 2048 --max-tokens 16 --seed 42 > answers.json
+```
+
+默认 `--order prefix`，加 `--order input` 可按输入顺序运行。在相同的模型和初始缓存状态下比较整批耗时，固定种子也不能保证所有运行器逐字复现结果。[实测数据和复测脚本](PERF.md#batch-inference) 包含共享背景和无共享背景两组。若中途某条请求失败，CLI 返回非零退出码，JSON 中保留已完成的条目并设置 `summary.done=false`。
 
 ### 分开测量预填充与解码
 
@@ -211,6 +230,7 @@ flowchart LR
 | 方法 | 路径 | 数据或操作 |
 | --- | --- | --- |
 | GET | `/api/health` | 引擎版本、平台、运行时间、录制状态和 Ollama 连通性。 |
+| POST | `/api/batch` | Rust 实时模式。提交 `{"model":"qwen2.5:0.5b","prompts":["问题一","问题二"],"max_tokens":128}`，可选 `order`、`ctx`、`seed`、`think`。每完成一条返回一行 NDJSON，`index` 从 0 开始，末行有 `done:true` 或 `error`。请求体上限 8 MiB，每批生成文本合计上限 16 MiB。并发批次返回 429，断开连接会取消后续请求。 |
 | GET | `/api/snapshot` | 当前遥测的 JSON 快照。 |
 | GET | `/api/stream` | 先发送初始快照，随后推送服务端事件（SSE）。实时模式默认间隔为 250 ms。回放模式会跳过重复帧，并推送控制状态变化。 |
 | GET | `/api/replay` | 返回由 `[相对毫秒数, 解码速度]` 组成的曲线。当前时钟可从快照的 `engine.playback` 读取。 |
@@ -284,7 +304,7 @@ cargo run --locked -- replay-info demo/demo.json
 | 命令行、服务与终端 | [cli.rs](src/cli.rs) · [server.rs](src/server.rs) · [tui.rs](src/tui.rs) |
 | 采样与运行状态 | [telemetry](src/telemetry) · [log_parser.rs](src/log_parser.rs) · [state.rs](src/state.rs) |
 | 试飞记录与回放 | [storage.rs](src/storage.rs) · [recorder.rs](src/recorder.rs) · [demo.json](demo/demo.json) |
-| 基准计时、能耗和指标 | [bench.rs](src/bench.rs) · [energy.rs](src/energy.rs) · [metrics.rs](src/metrics.rs) |
+| 基准计时、能耗和指标 | [batch.rs](src/batch.rs) · [bench.rs](src/bench.rs) · [energy.rs](src/energy.rs) · [metrics.rs](src/metrics.rs) |
 | 网页和发布检查 | [index.html](index.html) · [指南内容](guides.js) · [集成测试](tests/integration.rs) · [CI](.github/workflows/ci.yml) |
 
 [MIT 许可证](LICENSE) © 2026 Jiasheng Fu

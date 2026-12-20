@@ -44,6 +44,21 @@ window.HUD_GUIDES = {
       ]
     },
     {
+      id: 'batch',
+      title: 'Reuse long prompts',
+      description: 'Use the live Rust HUD for independent questions about the same documents.',
+      steps: [
+        'In Bench Lab, select the model and enough context. Turn off Cold start and choose Preload to load the model while you prepare the prompts. The 10-minute idle timer can change on the next request.',
+        'Open Batch inference and load the example. For your own questions, put each complete prompt between separator lines containing only ---. Put common material first and the question last.',
+        'Set a seed and run the batch. The HUD groups similar openings and shows each answer in its original position. Save results to keep the answers and timings.',
+        'Compare against Input order from the same starting cache state. A runner that already holds all documents may see little improvement. Check the answers separately.'
+      ],
+      command: 'ollama-hud batch --model qwen3:0.6b --input prompts.json --seed 42',
+      links: [
+        { label: 'Generate API and cache counters', url: 'https://docs.ollama.com/api/generate' }
+      ]
+    },
+    {
       id: 'memory',
       title: 'Diagnose memory pressure',
       description: 'Check the allocated context and CPU/GPU split when a longer prompt slows a run down.',
@@ -143,6 +158,21 @@ window.HUD_GUIDES = {
       command: 'ollama-hud bench --model qwen3:0.6b --presets sprint --repeat 5 --ctx 4096 --max-tokens 128 --think off --json report.json --csv report.csv',
       links: [
         { label: 'Ollama 模型驻留与 keep_alive', url: 'https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately' }
+      ]
+    },
+    {
+      id: 'batch',
+      title: '复用长提示词',
+      description: '在 Rust 版实时座舱中，对同一组资料批量提出相互独立的问题。',
+      steps: [
+        '进入「基准实验室」，选择模型和足够的上下文。取消勾选「冷启动」，点击「预热」，准备提示词时就能加载模型。下一次请求可能改变 10 分钟的空闲驻留时间。',
+        '展开「批量推理」，点击「填入示例」。使用自己的资料时，用单独一行 --- 隔开完整提示词。把共同资料放在开头，问题放在末尾。',
+        '固定种子后点击「批量运行」。座舱会将开头相似的请求排在一起，答案按输入顺序显示。点击「保存结果」可导出答案和计时。',
+        '在相同的初始缓存状态下与「按输入顺序」对照。如果运行器已经缓存了所有资料，提速可能很小。答案是否正确仍需单独核对。'
+      ],
+      command: 'ollama-hud batch --model qwen3:0.6b --input prompts.json --seed 42',
+      links: [
+        { label: 'Ollama 生成 API 与缓存计数', url: 'https://docs.ollama.com/api/generate' }
       ]
     },
     {
