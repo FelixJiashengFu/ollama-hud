@@ -68,7 +68,13 @@ function argumentsFor(mode, options) {
   if (mode === 'attach') return ['serve','--port','0','--ollama','127.0.0.1:11434','--data-dir',path.join(userData,'records')];
   if (mode !== 'local' && mode !== 'spec') throw new Error('Unknown mode');
   return ['launch','--port','0','--ollama-bin',binary,'--models',models,'--parallel','4',
+    '--lab-dir',path.join(userData,'records'),
     ...(mode === 'spec' ? ['--speculative'] : [])];
 }
 
-module.exports = {valid, preferences, externalLink, ollamaPath, modelPath, isModels, argumentsFor};
+function launchMode(commandLine) {
+  if (!commandLine.hasSwitch('local-engine')) return null;
+  return commandLine.hasSwitch('speculative') ? 'spec' : 'local';
+}
+
+module.exports = {valid, preferences, externalLink, ollamaPath, modelPath, isModels, argumentsFor, launchMode};

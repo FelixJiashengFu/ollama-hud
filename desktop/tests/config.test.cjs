@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const os=require('node:os');
-const {preferences,modelPath,isModels,argumentsFor,externalLink}=require('../app/config.cjs');
+const {preferences,modelPath,isModels,argumentsFor,externalLink,launchMode}=require('../app/config.cjs');
 
 function folder(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hud-desktop-test-'));
@@ -12,10 +12,19 @@ function folder(t){
   return dir;
 }
 
+test('a speculative launch requires an explicit private engine',()=>{
+  const mode=(...flags)=>launchMode({hasSwitch:key=>flags.includes(key)});
+  assert.equal(mode(),null);
+  assert.equal(mode('speculative'),null);
+  assert.equal(mode('local-engine'),'local');
+  assert.equal(mode('local-engine','speculative'),'spec');
+});
+
 test('local modes never expose LAN or open an external browser',()=>{
   const opts={resources:'assets',userData:'user data',binary:'bin path',models:'model path'};
   const local=argumentsFor('local',opts);
-  assert.deepEqual(local,['launch','--port','0','--ollama-bin','bin path','--models','model path','--parallel','4']);
+  assert.deepEqual(local,['launch','--port','0','--ollama-bin','bin path','--models','model path','--parallel','4',
+    '--lab-dir',path.join('user data','records')]);
   assert.deepEqual(argumentsFor('spec',opts),[...local,'--speculative']);
   assert.deepEqual(argumentsFor('replay',opts),['serve','--port','0','--replay',path.join('assets','demo.json')]);
   assert.deepEqual(argumentsFor('attach',opts),['serve','--port','0','--ollama','127.0.0.1:11434','--data-dir',path.join('user data','records')]);

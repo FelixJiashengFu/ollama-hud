@@ -15,6 +15,7 @@ use ollama_hud::cli::{
 };
 use ollama_hud::recorder::{LoadedRecording, summarize_recording};
 use ollama_hud::server::{bind_free_port, serve};
+use ollama_hud::shutdown_signal;
 use ollama_hud::state::AppState;
 use ollama_hud::storage::FlightStore;
 use ollama_hud::telemetry::{spawn_live_collectors, spawn_replay_driver};
@@ -42,6 +43,7 @@ async fn main() -> Result<()> {
         Some(Command::Bench(args)) => run_bench(args).await,
         Some(Command::Batch(args)) => run_batch(args).await,
         Some(Command::Tune(args)) => ollama_hud::tune::run_tune(args).await,
+        Some(Command::Lab(args)) => ollama_hud::lab::run_cli(args).await,
         Some(Command::ReplayInfo { path }) => {
             let summary = summarize_recording(&path)?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -82,6 +84,13 @@ fn open_browser(url: &str) {
 }
 
 async fn run_serve(args: ServeArgs) -> Result<()> {
+    run_serve_with_lab(args, None).await
+}
+
+async fn run_serve_with_lab(
+    args: ServeArgs,
+    private: Option<(std::sync::Arc<ollama_hud::lab::Lab>, std::fs::File, u32)>,
+) -> Result<()> {
     let recording = args
         .replay
         .as_deref()
@@ -116,7 +125,7 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
         FlightStore::load(data_dir.join("flights.jsonl"))
     };
 
-    let state = AppState::new(
+    let mut state = AppState::new(
         ollama_url.clone(),
         log_path,
         args.lan,
@@ -125,6 +134,15 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
         replay_mode,
         flight_store,
     );
+    let private_log = if let Some((lab, file, pid)) = private {
+        let owned =
+            std::sync::Arc::get_mut(&mut state).context("Cannot attach experiment store")?;
+        owned.lab = lab;
+        owned.private_ollama_pid = Some(pid);
+        Some(file)
+    } else {
+        None
+    };
 
     if let Some(rec_path) = &args.record {
         state
@@ -182,7 +200,14 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
     let shutdown = async move {
         let result = async {
             shutdown_signal().await?;
+            state_for_shutdown.lab.cancel_all();
             println!("\n正在关闭 Ollama 座舱…");
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while state_for_shutdown.lab.has_jobs() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await;
             if let Some(path) = record_on_exit {
                 tokio::task::spawn_blocking(move || {
                     let frames = state_for_shutdown
@@ -199,22 +224,16 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
         let _ = finish.send(result);
     };
 
-    serve(state, listener, port, shutdown).await?;
-    finished.await.context("Server shutdown did not complete")?
-}
-
-async fn shutdown_signal() -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut terminate = signal(SignalKind::terminate())?;
-        let mut hangup = signal(SignalKind::hangup())?;
+    let server = serve(state.clone(), listener, port, shutdown);
+    if let Some(file) = private_log {
         tokio::select! {
-            result = tokio::signal::ctrl_c() => result,
-            _ = terminate.recv() => Ok(()),
-            _ = hangup.recv() => Ok(()),
+            result = launch::guard_log(file, &state) => {
+                return result.context("Cannot enforce private engine log limit");
+            },
+            result = server => result?,
         }
+    } else {
+        server.await?;
     }
-    #[cfg(not(unix))]
-    tokio::signal::ctrl_c().await
+    finished.await.context("Server shutdown did not complete")?
 }

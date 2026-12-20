@@ -196,6 +196,16 @@ async fn run_nvidia_smi_loop(state: Arc<AppState>, fields: Vec<String>) {
             }
         };
 
+        #[cfg(windows)]
+        let _job = match crate::windows_job::contain(&child) {
+            Ok(job) => job,
+            Err(e) => {
+                let _ = child.kill().await;
+                clear_gpus(&state, &e.to_string());
+                sleep(Duration::from_secs(5)).await;
+                continue;
+            }
+        };
         if let Some(stdout) = child.stdout.take() {
             let mut lines = BufReader::new(stdout).lines();
             let mut latest_sample = Instant::now();

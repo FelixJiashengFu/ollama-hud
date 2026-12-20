@@ -1,6 +1,7 @@
 //! Bounded, cancellable inference. Duplicate reuse is opt-in and local to one batch.
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -13,6 +14,8 @@ use serde_json::{Value, json};
 
 use crate::cli::{BatchArgs, BatchOrder, ThinkMode, parse_ollama_host};
 use crate::generate::read_generate_stream;
+use crate::request::{Capture, RequestEvidence};
+use crate::state::AppState;
 
 pub(crate) const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -40,6 +43,15 @@ fn serial() -> usize {
 
 #[derive(Serialize, Default)]
 pub(crate) struct Item {
+    // A reused answer has no independent generation or draft evidence.
+    #[serde(flatten)]
+    evidence: Option<RequestEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ctx: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reused_from: Option<usize>,
     queue_ms: Option<f64>,
@@ -149,6 +161,9 @@ fn reserve(budget: &AtomicUsize, bytes: usize, multiplicity: usize) -> Result<()
 type Generation = BoxFuture<'static, Result<(Item, Vec<usize>)>>;
 
 pub(crate) struct Batch {
+    state: Option<Arc<AppState>>,
+    log: Option<PathBuf>,
+    capture: bool,
     request: Arc<BatchRequest>,
     pending: VecDeque<Job>,
     active: FuturesUnordered<Generation>,
@@ -206,6 +221,10 @@ impl Batch {
         );
         let ids = schedule(&request.prompts, request.order);
         Ok(Self {
+            state: None,
+            log: None,
+            // The standalone calibration probe only consumes aggregate rates.
+            capture: false,
             reordered: !ids.is_sorted(),
             pending: plan(&request, ids),
             request: Arc::new(request),
@@ -219,6 +238,12 @@ impl Batch {
             cached: Some(0),
             first_tokens: Vec::new(),
         })
+    }
+
+    pub(crate) fn with_state(mut self, state: Arc<AppState>) -> Self {
+        self.state = Some(state);
+        self.capture = true;
+        self
     }
 
     pub(crate) fn summary(&self) -> Summary {
@@ -262,10 +287,15 @@ impl Batch {
             let request = self.request.clone();
             let budget = self.remaining_bytes.clone();
             let client = client.clone();
-            let url = format!("{base}/api/generate");
+            let base = base.to_owned();
+            let log = self.log.clone();
+            let state = self.state.clone();
+            let capture = self.capture;
             let started = self.started;
             self.active.push(Box::pin(async move {
-                let item = generate(&request, &client, &url, &job, started, &budget)
+                let capture = capture.then(|| Capture::start(&base, log.as_deref(), state));
+                let url = format!("{base}/api/generate");
+                let item = generate(&request, &client, &url, &job, started, &budget, capture)
                     .await
                     .with_context(|| format!("prompt #{}", job.index + 1))?;
                 Ok((item, job.copies))
@@ -306,6 +336,7 @@ async fn generate(
     job: &Job,
     started: Instant,
     budget: &AtomicUsize,
+    capture: Option<Capture>,
 ) -> Result<Item> {
     let index = job.index;
     let mut body = json!({
@@ -323,6 +354,7 @@ async fn generate(
     if let Some(think) = &req.think {
         body["think"] = think.clone();
     }
+    let started_ms = chrono::Utc::now().timestamp_millis();
     let start = Instant::now();
     let res = client
         .post(url)
@@ -348,13 +380,18 @@ async fn generate(
     })
     .await?;
     let duration = |key: &str| stats[key].as_u64().map(|ns| ns as f64 / 1e6);
+    let elapsed_ms = millis(start.elapsed());
     Ok(Item {
+        evidence: capture.map(|c| c.finish_record(&stats)),
+        model: (req.model.len() <= 1024).then(|| req.model.clone()),
+        ctx: req.ctx,
+        started_ms: Some(started_ms),
         index,
         response,
         thinking,
         reused_from: None,
         queue_ms: Some(millis(start.duration_since(started))),
-        elapsed_ms: Some(millis(start.elapsed())),
+        elapsed_ms: Some(elapsed_ms),
         ttft_ms: first.map(millis),
         prompt_tokens: stats["prompt_eval_count"].as_u64(),
         cached_tokens: stats["prompt_eval_cached_count"].as_u64(),
@@ -394,6 +431,8 @@ pub async fn run_batch(args: BatchArgs) -> Result<()> {
             ThinkMode::Off => Some(json!(false)),
         },
     })?;
+    batch.capture = true;
+    batch.log = args.log;
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

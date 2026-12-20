@@ -18,6 +18,7 @@ use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use axum::serve::ListenerExt;
 use chrono::Utc;
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -41,6 +42,8 @@ struct KeyQuery {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
+        .merge(crate::lab::api::routes())
+        .merge(crate::request::draft_routes())
         .route("/", get(serve_index))
         .route("/index.html", get(serve_index))
         .route("/guides.js", get(serve_guides))
@@ -60,7 +63,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/lan", get(get_lan))
         .route(
             "/api/flights",
-            get(get_flights).post(post_flight).delete(delete_flights),
+            get(get_flights)
+                .post(post_flight)
+                .delete(delete_flights)
+                .layer(DefaultBodyLimit::max(256 * 1024)),
         )
         .route("/api/stats", get(get_stats))
         .route("/api/record/start", post(record_start))
@@ -219,13 +225,17 @@ async fn get_snapshot(State(state): State<Arc<AppState>>) -> Json<Snapshot> {
     Json(state.build_snapshot())
 }
 
-async fn get_health(State(state): State<Arc<AppState>>) -> Json<Value> {
+async fn get_health(
+    State(state): State<Arc<AppState>>,
+    ext: axum::http::Extensions,
+) -> Json<Value> {
     let now = Utc::now().timestamp_millis();
     let inner = state.inner.read().expect("state lock");
     let rec = inner.recorder.status(now);
     Json(json!({
         "ok": true,
         "engine": "rust",
+        "lab":crate::lab::api::loopback(&ext),
         "batch": !state.replay_mode,
         "batchParallel": !state.replay_mode,
         "version": env!("CARGO_PKG_VERSION"),
@@ -298,6 +308,12 @@ async fn delete_flights(State(state): State<Arc<AppState>>) -> (StatusCode, Json
 }
 
 fn flight_store_error(err: std::io::Error) -> (StatusCode, Json<Value>) {
+    if err.kind() == std::io::ErrorKind::InvalidInput {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"Invalid flight telemetry"})),
+        );
+    }
     tracing::warn!(%err, "failed to update the flight log");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -432,8 +448,10 @@ async fn run_batch(
     shutdown: Option<Extension<watch::Receiver<bool>>>,
     Json(request): Json<BatchRequest>,
 ) -> Response {
-    stream_work(state, shutdown, || {
-        Batch::new(request).map(Box::new).map(Work::Generate)
+    stream_work(state.clone(), shutdown, || {
+        Batch::new(request)
+            .map(|batch| Box::new(batch.with_state(state)))
+            .map(Work::Generate)
     })
 }
 
@@ -498,6 +516,7 @@ async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Respo
         .strip_prefix("/ollama")
         .unwrap_or(path_and_query);
     let target = format!("{}{}", state.ollama_url, tail);
+    let generating = req.uri().path() == "/ollama/api/generate";
 
     let method = req.method().clone();
     let body_bytes = match axum::body::to_bytes(req.into_body(), 32 * 1024 * 1024).await {
@@ -522,6 +541,8 @@ async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Respo
         upstream = upstream.body(body_bytes);
     }
 
+    let capture = generating
+        .then(|| crate::request::Capture::start(&state.ollama_url, None, Some(state.clone())));
     match upstream.send().await {
         Ok(resp) => {
             let status = resp.status();
@@ -532,7 +553,11 @@ async fn proxy_ollama(State(state): State<Arc<AppState>>, req: Request) -> Respo
                 .unwrap_or("application/json")
                 .to_string();
             let stream = resp.bytes_stream();
-            let body = Body::from_stream(stream);
+            let body = if let Some(capture) = capture.filter(|_| status.is_success()) {
+                Body::from_stream(crate::proxy::annotate(stream, capture))
+            } else {
+                Body::from_stream(stream)
+            };
             let mut out = Response::new(body);
             *out.status_mut() = status;
             if let Ok(hv) = HeaderValue::from_str(&ct) {
@@ -574,9 +599,16 @@ pub async fn serve(
 ) -> Result<()> {
     state.port.store(port, Ordering::Relaxed);
     let (stopped, mut stop_notice) = watch::channel(false);
+    let owner = state.clone();
     let app = build_router(state).layer(Extension(stop_notice.clone()));
+    // Generation and SSE send short, time-sensitive records. Don't wait for
+    // acknowledgements of earlier tokens before forwarding the next one.
     let server = axum::serve(
-        listener,
+        listener.tap_io(|socket| {
+            if let Err(err) = socket.set_nodelay(true) {
+                tracing::debug!(%err, "Unable to set TCP_NODELAY");
+            }
+        }),
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
@@ -585,14 +617,14 @@ pub async fn serve(
     })
     .into_future();
     tokio::pin!(server);
-    tokio::select! {
-        result = &mut server => result?,
+    let result = tokio::select! {
+        result = &mut server => result,
         _ = async { let _ = stop_notice.wait_for(|done| *done).await; } => {
-            if let Ok(result) = tokio::time::timeout(Duration::from_secs(3), server).await {
-                result?;
-            }
+            tokio::time::timeout(Duration::from_secs(3), server).await.unwrap_or(Ok(()))
         }
-    }
+    };
+    owner.draft_reader.clear();
+    result?;
     Ok(())
 }
 

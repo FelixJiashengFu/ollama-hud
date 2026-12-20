@@ -19,9 +19,12 @@ pub fn spawn_live_collectors(state: Arc<AppState>, push_ms: u64) {
         tokio::spawn(async move { ollama::poll_ollama(st).await });
     }
     // 2. server.log incremental tailer
-    if state.ollama_local {
+    if crate::request::matching_log(&state) {
         let st = Arc::clone(&state);
         tokio::spawn(async move { tail_log_loop(st).await });
+    } else if state.ollama_local {
+        state.inner.write().expect("state lock").log_parser.err =
+            Some("Custom Ollama endpoint requires its matching --log path".into());
     }
     // 3. Multi-vendor GPU collector (NVIDIA / AMD ROCm / Apple Silicon Metal)
     {
@@ -127,9 +130,9 @@ async fn tail_log_loop(state: Arc<AppState>) {
                 .runners
                 .values()
                 .filter(|r| r.pid != 0)
-                .map(|r| r.port)
+                .map(|r| (r.pid, r.port))
                 .collect();
-            inner.log_parser.set_observed_ports(observed.into_iter());
+            inner.log_parser.observe_runners(&observed);
             inner.log_parser.poll_file(&path);
         })
         .await;

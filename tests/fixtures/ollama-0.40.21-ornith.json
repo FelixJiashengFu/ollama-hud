@@ -1,0 +1,18 @@
+{
+  "model": "ornith-1.5:9b",
+  "workload": "json",
+  "backend": "b1-59b716523",
+  "study": "ornith-9b-2048",
+  "round": 3,
+  "scope": "Selected counters from one private runner. Cumulative statistics lines end at the accepted count. No content, tokens or paths.",
+  "prior": "spec common_specu: statistics     ngram-simple: #calls(b,g,a) =    4    167      5, #gen drafts =      5, #acc drafts =     5, #gen tokens =    192, #acc tokens =   104",
+  "log": [
+    "slot   operator(): id  0 | task 191 | accepted 34/48 draft tokens (restore checkpoint)",
+    "slot   operator(): id  0 | task 191 | accepted 35/35 draft tokens",
+    "slot print_timing: id  0 | task 191 | prompt eval time =      97.12 ms /    85 tokens (    1.14 ms per token,   875.24 tokens per second)",
+    "slot print_timing: id  0 | task 191 |        eval time =     302.36 ms /    48 tokens (    6.43 ms per token,   155.44 tokens per second)",
+    "slot print_timing: id  0 | task 191 | draft acceptance = 0.70833 (   34 accepted /    48 generated), mean len = 35.00",
+    "spec common_specu: statistics     ngram-simple: #calls(b,g,a) =    5    179      6, #gen drafts =      6, #acc drafts =     6, #gen tokens =    240, #acc tokens =   139",
+    "slot      release: id  0 | task 191 | stop processing: n_tokens = 132, truncated = 0"
+  ]
+}

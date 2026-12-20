@@ -1,0 +1,14 @@
+{
+  "figure": "format-control",
+  "method": "Exact text validation, ratio of total accepted to proposed, and six individual OFF/ON elapsed-time ratios per prompt with their median.",
+  "sizes_inches": [
+    12.3,
+    6.25
+  ],
+  "matplotlib": "3.11.2",
+  "numpy": "2.5.5",
+  "png_dpi": 200,
+  "sources": {
+    "rtx2080-format.json": "8870de50237b17676a10d2403d112546c9814fade4b4f6d4691c7bbc5b707108"
+  }
+}

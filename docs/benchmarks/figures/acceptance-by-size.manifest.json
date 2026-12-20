@@ -1,0 +1,16 @@
+{
+  "figure": "acceptance-by-size",
+  "method": "One point per valid pair with proposals; no fitted line or extrapolation. Common speedup scale; see axes for scale type.",
+  "sizes_inches": [
+    12.0,
+    6.9
+  ],
+  "matplotlib": "3.11.2",
+  "numpy": "2.5.5",
+  "png_dpi": 200,
+  "sources": {
+    "ab-06b.json": "d5a9d24379c1797518a132eaef4ad562bb14b42d9963b418750e7e9ce8e554f5",
+    "matched-4b.json": "4ebd2bb9564f0f94085beb7cdd1e033c76392b5116ea49b41e791254f906d3a0",
+    "rtx2080-ab.json": "c7d07213d450a978d02962934cdd3569848d4be8d90c78cba1b0adffc6fcdbd3"
+  }
+}

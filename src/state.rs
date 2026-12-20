@@ -38,6 +38,10 @@ pub struct ActiveSortie {
 
 #[derive(Debug, Clone)]
 pub struct RunnerTrack {
+    pub(crate) generation: Arc<()>,
+    pub(crate) started: Option<String>,
+    pub slot_count: Option<usize>,
+    pub slot_speculative: Option<bool>,
     pub pid: u32,
     pub port: u16,
     pub cmd: String,
@@ -69,6 +73,10 @@ impl RunnerTrack {
             .and_then(|v| v.as_str())
             .map(ToString::to_string);
         Self {
+            generation: Arc::new(()),
+            started: None,
+            slot_count: None,
+            slot_speculative: None,
             pid,
             port,
             cmd,
@@ -139,7 +147,16 @@ impl EngineState {
 
     pub fn enrich_sorties(&mut self) {
         for so in &mut self.sorties {
-            if so.is_final == Some(true) {
+            if so.is_final == Some(true)
+                || so.drafts.as_ref().is_some_and(|d| d.status == "ambiguous")
+            {
+                continue;
+            }
+            if self.log_parser.draft_status(so.port) == "ambiguous" {
+                so.drafts = Some(crate::drafts::DraftStats::missing(
+                    "ambiguous",
+                    "multiple_runners",
+                ));
                 continue;
             }
             if self
@@ -170,6 +187,30 @@ impl EngineState {
             let Some(t) = self.log_parser.get_task(so.port, task_id).cloned() else {
                 continue;
             };
+            if t.finished_observed_at.is_some_and(|time| time < so.start)
+                || so
+                    .log_request_id
+                    .as_ref()
+                    .zip(t.request_id.as_ref())
+                    .is_some_and(|(a, b)| a != b)
+            {
+                so.drafts = Some(crate::drafts::DraftStats::missing(
+                    "ambiguous",
+                    "stale_task",
+                ));
+                continue;
+            }
+            if so.slot_id.zip(t.slot_id).is_some_and(|(a, b)| a != b) {
+                so.drafts = Some(crate::drafts::DraftStats::missing(
+                    "ambiguous",
+                    "slot_mismatch",
+                ));
+                continue;
+            }
+            so.slot_id = so.slot_id.or(t.slot_id);
+            so.n_ctx = t.ctx.or(so.n_ctx);
+            so.log_request_id = t.request_id;
+            so.drafts = t.drafts;
             if let Some(pt) = t.prompt_tokens {
                 so.prompt_tokens = pt;
             }
@@ -292,6 +333,8 @@ impl EngineState {
 }
 
 pub struct AppState {
+    pub lab: Arc<crate::lab::Lab>,
+    pub lab_io: Arc<tokio::sync::Semaphore>,
     pub inner: Arc<RwLock<EngineState>>,
     pub tx: broadcast::Sender<Arc<str>>,
     pub replay_changed: tokio::sync::Notify,
@@ -300,7 +343,11 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub ollama_url: String,
     pub ollama_local: bool,
+    /// Only set by launch, while it owns a live Ollama service. An attached
+    /// endpoint has no trusted root process and retains host-wide discovery.
+    pub private_ollama_pid: Option<u32>,
     pub log_path: PathBuf,
+    pub(crate) draft_reader: crate::request::ReaderCache,
     pub lan: bool,
     pub access_key: String,
     pub port: AtomicU16,
@@ -337,7 +384,15 @@ impl AppState {
                         .is_ok_and(|ip| ip.to_canonical().is_loopback())
             })
         });
+        let lab = crate::lab::Lab::new(
+            flight_store
+                .root()
+                .unwrap_or_else(crate::cli::default_data_dir),
+            ollama_url.clone(),
+        );
         Arc::new(Self {
+            lab,
+            lab_io: Arc::new(tokio::sync::Semaphore::new(2)),
             inner: Arc::new(RwLock::new(EngineState::new(flight_store))),
             tx,
             replay_changed: tokio::sync::Notify::new(),
@@ -346,7 +401,9 @@ impl AppState {
             http,
             ollama_url,
             ollama_local,
+            private_ollama_pid: None,
             log_path,
+            draft_reader: Default::default(),
             lan,
             access_key,
             port: AtomicU16::new(8765),
@@ -376,8 +433,13 @@ impl AppState {
                 let task = r
                     .sortie
                     .as_ref()
-                    .and_then(|so| so.task_id)
-                    .and_then(|tid| st.log_parser.get_task(r.port, tid))
+                    .filter(|_| r.processing && st.log_parser.draft_status(r.port) == "tracking")
+                    .and_then(|so| {
+                        st.log_parser.get_task(r.port, so.task_id?).filter(|t| {
+                            t.finished_observed_at.is_none()
+                                && so.slot_id.zip(t.slot_id).is_none_or(|(a, b)| a == b)
+                        })
+                    })
                     .cloned();
                 RunnerView {
                     pid: r.pid,
@@ -388,6 +450,8 @@ impl AppState {
                     props: r.props.clone(),
                     meta: r.meta.clone(),
                     slot_ok: r.slot_ok,
+                    slot_count: r.slot_count,
+                    slot_speculative: r.slot_speculative,
                     n_ctx: r.n_ctx,
                     params: r.params.clone(),
                     processing: r.processing,
@@ -406,6 +470,8 @@ impl AppState {
                         shifted: so.shifted,
                     }),
                     task,
+                    recent_tasks: st.log_parser.recent_tasks(r.port, 12),
+                    draft_status: Some(st.log_parser.draft_status(r.port).into()),
                     load: st.log_parser.get_load(r.port).cloned(),
                 }
             })
@@ -473,8 +539,26 @@ impl AppState {
                     continue;
                 };
                 seen.insert(p.pid);
-                if st.runners.get(&p.pid).is_none_or(|r| r.port != port) {
-                    let track = RunnerTrack::new(p.pid, port, p.cmd.clone().unwrap_or_default());
+                let replaced = |r: &RunnerTrack| {
+                    r.pid != 0
+                        && r.port == port
+                        && (r.pid != p.pid
+                            || r.started
+                                .as_ref()
+                                .zip(p.started.as_ref())
+                                .is_some_and(|(old, new)| old != new))
+                };
+                if st
+                    .runners
+                    .get(&p.pid)
+                    .is_none_or(|r| r.port != port || replaced(r))
+                {
+                    if st.runners.values().any(replaced) {
+                        st.log_parser.forget_runner(port);
+                    }
+                    let mut track =
+                        RunnerTrack::new(p.pid, port, p.cmd.clone().unwrap_or_default());
+                    track.started.clone_from(&p.started);
                     st.runners.insert(p.pid, track);
                     to_spawn.push((p.pid, port));
                 }
@@ -500,10 +584,12 @@ impl AppState {
         }
 
         for (pid, port) in to_spawn {
-            let state_clone = Arc::clone(self);
-            tokio::spawn(async move {
-                crate::telemetry::ollama::poll_runner(state_clone, pid, port).await;
-            });
+            // Bind the future to this exact track before the executor can delay its first poll.
+            tokio::spawn(crate::telemetry::ollama::poll_runner(
+                Arc::clone(self),
+                pid,
+                port,
+            ));
         }
     }
 
@@ -614,6 +700,55 @@ mod tests {
         let snap = state.build_snapshot();
         assert!(snap.runners.is_empty());
         assert!(snap.log.path.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_recycled_pid_and_port_do_not_keep_an_earlier_runners_load_or_tasks() {
+        let state = AppState::new(
+            "http://127.0.0.1:11434".into(),
+            Default::default(),
+            false,
+            String::new(),
+            String::new(),
+            false,
+            FlightStore::in_memory(),
+        );
+        let mut sample = ProcessTelemetryWire {
+            pid: 41,
+            role: "runner".into(),
+            port: Some(6000),
+            started: Some("first".into()),
+            ..Default::default()
+        };
+        state.sync_runners_from_procs(std::slice::from_ref(&sample));
+        let before = {
+            let mut inner = state.inner.write().unwrap();
+            inner.log_parser.ingest_chunk(
+                "msg=\"starting llama-server\" args=\"--port 6000\"\n\
+                spec common_specu: adding speculative implementation 'ngram-simple'\n\
+                srv    load_model: speculative decoding context initialized\n",
+            );
+            assert!(
+                inner
+                    .log_parser
+                    .get_load(6000)
+                    .unwrap()
+                    .speculative
+                    .is_some()
+            );
+            inner.runners[&41].generation.clone()
+        };
+        state.sync_runners_from_procs(std::slice::from_ref(&sample));
+        assert!(Arc::ptr_eq(
+            &before,
+            &state.inner.read().unwrap().runners[&41].generation
+        ));
+        sample.started = Some("second".into());
+        state.sync_runners_from_procs(&[sample]);
+        let inner = state.inner.read().unwrap();
+        assert!(!Arc::ptr_eq(&before, &inner.runners[&41].generation));
+        assert!(inner.log_parser.get_load(6000).is_none());
+        assert_eq!(inner.log_parser.draft_status(6000), "unavailable");
     }
 
     #[test]

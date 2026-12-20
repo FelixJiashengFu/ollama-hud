@@ -118,7 +118,7 @@ jobs:
           HUD_DESKTOP_SMOKE: ${{ runner.temp }}/hud-desktop-smoke.json
         run: |
           $appPath = (Resolve-Path -LiteralPath $env:APP).Path
-          $process = Start-Process -FilePath $appPath -PassThru -Wait
+          $process = Start-Process -FilePath $appPath -WindowStyle Hidden -PassThru -Wait
           if ($process.ExitCode -ne 0) { throw "Desktop exited with code $($process.ExitCode)" }
 
       - name: Check replay status and embedded HUD version
@@ -136,6 +136,8 @@ jobs:
           assert.equal(result.ok, true);
           assert.equal(result.mode, 'replay');
           assert.equal(result.version, version);
+          assert(result.points > 0, 'No measured Lab points in desktop replay');
+          assert.deepEqual(result.controls, {input:24, edits:42, rejected:48, format:24, checked:12});
           console.log('Offline replay OK, HUD ' + version);
           JS
 

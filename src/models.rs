@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::drafts::DraftStats;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LinkStatus {
     pub ok: bool,
@@ -150,6 +152,22 @@ pub struct TaskInfo {
     pub id: i64,
     pub port: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot_id: Option<i64>,
+    /// Time the HUD first observed this task. This is not request dispatch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<i64>,
+    /// Time the HUD observed release or cancellation. Used to exclude stale
+    /// terminal records when an active slot/task ID is reused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_observed_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drafts: Option<DraftStats>,
+    /// Per-slot context capacity reported with the task's new prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cached: Option<u64>,
@@ -204,6 +222,12 @@ pub struct RunnerView {
     pub props: Option<Value>,
     pub meta: Option<Value>,
     pub slot_ok: bool,
+    /// A single /slots sample, independent of the optional startup properties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_count: Option<usize>,
+    /// Only populated when every observed slot agrees on a boolean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_speculative: Option<bool>,
     pub n_ctx: Option<u64>,
     pub params: Option<Value>,
     pub processing: bool,
@@ -216,6 +240,11 @@ pub struct RunnerView {
     pub peak: f64,
     pub sortie: Option<ActiveSortieView>,
     pub task: Option<TaskInfo>,
+    /// Includes tasks not sampled by the slower /slots poller.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_tasks: Vec<TaskInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_status: Option<String>,
     pub load: Option<LoadInfo>,
 }
 
@@ -226,6 +255,12 @@ pub struct SortieRecord {
     pub src: String,
     pub port: u16,
     pub task_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drafts: Option<DraftStats>,
     pub start: i64,
     pub end: i64,
     pub prompt_tokens: u64,
@@ -274,6 +309,24 @@ pub struct SortieRecord {
 pub struct FlightRecord {
     pub start: i64,
     pub end: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quantization: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speculative: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drafts: Option<DraftStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefill_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wall_ms: Option<f64>,
     #[serde(default = "default_test_src")]
     pub src: String,
     pub model: Option<String>,

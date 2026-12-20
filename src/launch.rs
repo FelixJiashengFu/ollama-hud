@@ -10,6 +10,49 @@ use ollama_hud::cli::{LaunchArgs, ServeArgs};
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 
+const LOG_LIMIT: u64 = 64 * 1024 * 1024;
+
+// Never truncate a user-supplied log. The guard owns a separate write
+// handle to the exact file created in our private TempDir. Append-mode
+// writers continue at the new EOF even if they were already open.
+fn private_log(path: &std::path::Path) -> Result<(File, File)> {
+    let owner = File::create_new(path)?;
+    let writer = File::options().append(true).open(path)?;
+    Ok((owner, writer))
+}
+
+fn trim_private_log(owner: &File) -> Result<Option<u64>> {
+    let size = owner.metadata()?.len();
+    if size >= LOG_LIMIT {
+        owner.set_len(0)?;
+        tracing::info!("Private log limit reached. Restarting the observation window.");
+        return Ok(Some(size));
+    }
+    Ok(None)
+}
+
+pub(super) async fn guard_log(owner: File, state: &ollama_hud::state::AppState) -> Result<()> {
+    loop {
+        sleep(Duration::from_secs(5)).await;
+        if owner.metadata()?.len() < LOG_LIMIT {
+            continue;
+        }
+        let mut inner = state.inner.write().expect("state lock");
+        let live: Vec<_> = inner
+            .runners
+            .values()
+            .filter(|r| r.pid != 0)
+            .map(|r| (r.pid, r.port))
+            .collect();
+        // Drain at most one normal read chunk. A lagging or ambiguous tail
+        // loses attribution until fresh startup evidence arrives.
+        inner.log_parser.poll_file(&state.log_path);
+        if let Some(size) = trim_private_log(&owner)? {
+            inner.log_parser.reset_private_window(size, &live);
+        }
+    }
+}
+
 pub async fn run(args: LaunchArgs) -> Result<()> {
     let models = args
         .models
@@ -22,7 +65,7 @@ pub async fn run(args: LaunchArgs) -> Result<()> {
     );
     let dir = tempfile::Builder::new().prefix("ollama-hud-").tempdir()?;
     let path = dir.path().join("server.log");
-    let log = File::create(&path)?;
+    let (log_owner, log) = private_log(&path)?;
     let addr = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?;
     let mut command = Command::new(&args.ollama_bin);
     command
@@ -48,26 +91,50 @@ pub async fn run(args: LaunchArgs) -> Result<()> {
     let mut child = command
         .spawn()
         .with_context(|| format!("cannot start {}", args.ollama_bin.display()))?;
+    #[cfg(windows)]
+    let _private_job = ollama_hud::windows_job::contain(&child)?;
     let base = format!("http://{addr}");
     println!("Ollama · {base} · {} slot(s) · local only", args.parallel);
     let startup = tokio::select! {
-        outcome = timeout(Duration::from_secs(60), ready(&mut child,&base)) => outcome.context("Ollama startup timed out")?,
+        // Match the isolated Lab start allowance on machines with slow
+        // backend discovery. Ctrl+C and premature child exit still win.
+        outcome = timeout(Duration::from_secs(160), ready(&mut child,&base)) => outcome.context("Ollama startup timed out")?,
         signal = super::shutdown_signal() => { signal?; return Ok(()); },
     };
     startup?;
-    let hud = super::run_serve(ServeArgs {
-        port: args.port,
-        open: args.open,
-        lan: false,
-        ollama: base,
-        log: Some(path),
-        data_dir: Some(dir.path().to_owned()),
-        push_ms: 250,
-        record: None,
-        replay: None,
-        replay_speed: 1.0,
-        ui_file: None,
-    });
+    let owner_pid = child
+        .id()
+        .context("private Ollama exited before the HUD started")?;
+    // Explicit profile directories (including Desktop's) keep the same
+    // prompt-free flights when switching between attach and launch. The
+    // private Ollama log, home and transient keys always stay temporary.
+    let data_dir = args
+        .lab_dir
+        .clone()
+        .unwrap_or_else(|| dir.path().to_owned());
+    let lab = ollama_hud::lab::Lab::with_runtime(
+        args.lab_dir
+            .unwrap_or_else(ollama_hud::cli::default_data_dir),
+        base.clone(),
+        args.ollama_bin.canonicalize().ok(),
+        Some(models.canonicalize()?),
+    );
+    let hud = super::run_serve_with_lab(
+        ServeArgs {
+            port: args.port,
+            open: args.open,
+            lan: false,
+            ollama: base,
+            log: Some(path),
+            data_dir: Some(data_dir),
+            push_ms: 250,
+            record: None,
+            replay: None,
+            replay_speed: 1.0,
+            ui_file: None,
+        },
+        Some((lab, log_owner, owner_pid)),
+    );
     // Ctrl+C can reach the server and the HUD together. Give the HTTP listener
     // a chance to finish a graceful shutdown if the child wins that race.
     tokio::pin!(hud);
@@ -83,6 +150,27 @@ pub async fn run(args: LaunchArgs) -> Result<()> {
             bail!("Ollama exited ({})",status?)
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn private_log_reset_keeps_child_append_positions_and_ignores_existing_files() {
+    use std::io::Write;
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("server.log");
+    let (owner, mut writer) = private_log(&path).unwrap();
+    let mut other = writer.try_clone().unwrap();
+    writer.write_all(b"first\n").unwrap();
+    assert_eq!(trim_private_log(&owner).unwrap(), None);
+    assert!(private_log(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"first\n");
+    owner.set_len(LOG_LIMIT).unwrap();
+    other.write_all(b"old\n").unwrap();
+    assert_eq!(trim_private_log(&owner).unwrap(), Some(LOG_LIMIT + 4));
+    assert_eq!(owner.metadata().unwrap().len(), 0);
+    writer.write_all(b"A\n").unwrap();
+    other.write_all(b"B\n").unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"A\nB\n");
 }
 
 async fn stop(child: &mut Child) -> Result<()> {

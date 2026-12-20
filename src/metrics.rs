@@ -1,11 +1,103 @@
 use std::fmt::Write;
 
-use crate::models::Snapshot;
+use crate::models::{RunnerView, Snapshot};
 
 fn esc_label(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
+}
+
+/// A bounded sliding window, never a cumulative counter. Per-task IDs and
+/// user-controlled strings would cause unbounded Prometheus cardinality.
+fn render_draft_window(out: &mut String, runner: &RunnerView) {
+    if matches!(
+        runner.draft_status.as_deref(),
+        Some("ambiguous" | "unavailable")
+    ) {
+        return;
+    }
+    let mut completed = 0;
+    let mut measured = 0;
+    let mut zero = 0;
+    let mut generated: u128 = 0;
+    let mut accepted: u128 = 0;
+    for task in runner.recent_tasks.iter().take(12) {
+        if task.port != runner.port || task.final_tokens.is_none() || task.cancelled == Some(true) {
+            continue;
+        }
+        completed += 1;
+        let Some(d) = task.drafts.as_ref().filter(|d| d.status == "measured") else {
+            continue;
+        };
+        let Some((g, a)) = d.generated.zip(d.accepted).filter(|(g, a)| a <= g) else {
+            continue;
+        };
+        if d.task_id.is_some_and(|id| id != task.id)
+            || d.port.is_some_and(|p| p != task.port)
+            || d.slot_id.zip(task.slot_id).is_some_and(|(a, b)| a != b)
+        {
+            continue;
+        }
+        measured += 1;
+        if g == 0 {
+            zero += 1;
+        }
+        generated += u128::from(g);
+        accepted += u128::from(a);
+    }
+    if completed == 0 {
+        return;
+    }
+    let mut gauge = |suffix: &str, description: &str, value: String| {
+        let name = format!("ollama_hud_recent_draft_{suffix}");
+        let _ = writeln!(
+            out,
+            "# HELP {name} {description} Active runner's last 12 observed tasks, completed and not cancelled."
+        );
+        let _ = writeln!(out, "# TYPE {name} gauge");
+        let _ = writeln!(out, "{name} {value}");
+    };
+    gauge(
+        "requests",
+        "Completed requests in the window.",
+        completed.to_string(),
+    );
+    gauge(
+        "measured_requests",
+        "Requests with valid per-task counters.",
+        measured.to_string(),
+    );
+    if measured == 0 {
+        return;
+    }
+    gauge(
+        "zero_requests",
+        "Measured requests reporting zero proposals.",
+        zero.to_string(),
+    );
+    gauge(
+        "proposed_tokens",
+        "Measured draft tokens proposed.",
+        generated.to_string(),
+    );
+    gauge(
+        "accepted_tokens",
+        "Measured draft tokens accepted.",
+        accepted.to_string(),
+    );
+    gauge(
+        "rejected_tokens",
+        "Proposals minus accepted tokens.",
+        (generated - accepted).to_string(),
+    );
+    if generated > 0 {
+        gauge(
+            "acceptance_ratio",
+            "Accepted divided by proposed tokens, weighted by proposals.",
+            format!("{:.8}", accepted as f64 / generated as f64),
+        );
+    }
 }
 
 /// Renders the current cockpit snapshot in Prometheus text exposition format.
@@ -60,9 +152,10 @@ pub fn render_prometheus(snap: &Snapshot) -> String {
     let _ = writeln!(out, "ollama_hud_peak_tokens_per_second {peak_tps:.3}");
 
     if let Some(r) = active_runner {
+        render_draft_window(&mut out, r);
         let _ = writeln!(
             out,
-            "# HELP ollama_hud_context_used_tokens Tokens currently held in KV cache."
+            "# HELP ollama_hud_context_used_tokens Tokens reported in the active slot prompt, not physical KV cache allocation."
         );
         let _ = writeln!(out, "# TYPE ollama_hud_context_used_tokens gauge");
         let _ = writeln!(out, "ollama_hud_context_used_tokens {}", r.ctx_used);
@@ -217,6 +310,55 @@ pub fn render_prometheus(snap: &Snapshot) -> String {
 mod tests {
     use super::*;
     use crate::models::{CpuTelemetry, GpuInfo, LinkStatus, MemTelemetry, SystemTelemetry};
+
+    #[test]
+    fn draft_gauges_bound_cardinality_and_skip_unknown_and_cancelled_tasks() {
+        use crate::drafts::DraftStats;
+        use crate::models::TaskInfo;
+        let task = |g, a| TaskInfo {
+            request_id: Some("never_a_metric_label".into()),
+            final_tokens: Some(100),
+            drafts: Some(DraftStats::from_counts(g, a, "task_log")),
+            ..Default::default()
+        };
+        let mut snap = Snapshot {
+            runners: vec![RunnerView {
+                recent_tasks: vec![
+                    task(8, 8),
+                    task(2, 0),
+                    task(0, 0),
+                    TaskInfo {
+                        cancelled: Some(true),
+                        ..task(500, 500)
+                    },
+                    TaskInfo {
+                        final_tokens: None,
+                        ..task(500, 0)
+                    },
+                    TaskInfo {
+                        drafts: None,
+                        ..task(500, 0)
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let txt = render_prometheus(&snap);
+        assert!(txt.contains("ollama_hud_recent_draft_requests 4\n"));
+        assert!(txt.contains("ollama_hud_recent_draft_measured_requests 3\n"));
+        assert!(txt.contains("ollama_hud_recent_draft_zero_requests 1\n"));
+        assert!(txt.contains("ollama_hud_recent_draft_acceptance_ratio 0.80000000\n"));
+        assert!(txt.contains("ollama_hud_recent_draft_rejected_tokens 2\n"));
+        assert!(!txt.contains("never_a_metric_label"));
+        snap.runners[0].recent_tasks = vec![task(0, 0); 12];
+        snap.runners[0].recent_tasks.push(task(2, 1));
+        let txt = render_prometheus(&snap);
+        assert!(txt.contains("ollama_hud_recent_draft_proposed_tokens 0\n"));
+        assert!(!txt.contains("ollama_hud_recent_draft_acceptance_ratio"));
+        snap.runners[0].draft_status = Some("ambiguous".into());
+        assert!(!render_prometheus(&snap).contains("ollama_hud_recent_draft_"));
+    }
 
     #[test]
     fn formats_valid_prometheus_text() {

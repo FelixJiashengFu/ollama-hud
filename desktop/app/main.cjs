@@ -5,7 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {setTimeout:delay} = require('node:timers/promises');
 const {startEngine} = require('./engine.cjs');
-const {valid, preferences, externalLink, ollamaPath, modelPath, isModels, argumentsFor} = require('./config.cjs');
+const {valid, preferences, externalLink, ollamaPath, modelPath, isModels, argumentsFor, launchMode} = require('./config.cjs');
 
 const smoke = process.env.HUD_DESKTOP_SMOKE;
 if (smoke) app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'hud-check-')));
@@ -18,6 +18,7 @@ const bundled = isModels(path.join(offline,'models'));
 const binary = path.join(resources, process.platform==='win32' ? 'ollama-hud.exe' : 'ollama-hud');
 const secure = {nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false};
 let win, view, engine, controller, quitting=false, stopped=false, busy=false;
+let openBrowserOnce = !smoke && app.commandLine.hasSwitch('open-browser');
 let state = {mode:'replay',status:'starting',message:'',version:app.getVersion(),bundled};
 let lang = settings.language || 'en';
 const tr = (en,zh) => lang === 'zh' ? zh : en;
@@ -70,8 +71,9 @@ function newView(url) {
   return contents;
 }
 
-async function smokeResult(contents, health) {
-  await contents.executeJavaScript(`new Promise((resolve,reject)=>{
+async function smokeResult(contents, health, mode) {
+  const replay=mode==='replay';
+  if (replay) await contents.executeJavaScript(`new Promise((resolve,reject)=>{
     let n=0;
     const timer=setInterval(()=>{
       const button=document.querySelector('#play-peak:not([hidden])');
@@ -81,19 +83,61 @@ async function smokeResult(contents, health) {
   })`);
   for (let i=0;i<100;i++) {
     const ready=await contents.executeJavaScript(
-      "document.body.dataset.mode === 'replay' && !!document.querySelector('#play-peak:not([hidden])') && document.querySelector('#sum-tps')?.textContent.includes('20.6')"
+      replay ? "document.body.dataset.mode === 'replay' && !!document.querySelector('#play-peak:not([hidden])') && document.querySelector('#sum-tps')?.textContent.includes('20.6')" :
+        "document.body.dataset.mode === 'live' && !!document.querySelector('#lab-ab:not([hidden])')"
     );
     if (ready) {
-      fs.writeFileSync(smoke,JSON.stringify({ok:true,mode:'replay',version:health.version}),{flag:'wx'});
+      // Exercise the actual packaged dynamic modules, CSS and measured sample.
+      await contents.executeJavaScript(`document.querySelector('#lab-btn:not([hidden])').click()`);
+      let points=0;
+      for (let attempt=0;attempt<160&&!points;attempt++){
+        points=await contents.executeJavaScript(
+          "document.querySelector('#lab-dialog[open] #lab-host')?.shadowRoot?.querySelector('.plot')?.querySelectorAll('[data-node]').length || 0"
+        );
+        if (!points) await delay(100);
+      }
+      if (!points) throw new Error('Research Lab did not render its recorded A/B points');
+      // Optional local acceptance artifact. Capture this isolated test view
+      // only, before any menu selection or model inference.
+      if (app.commandLine.hasSwitch('smoke-capture')) {
+        await delay(450);
+        const frame=await contents.capturePage();
+        if (frame.isEmpty()) throw new Error('Empty Lab capture');
+        fs.writeFileSync(smoke+'.png',frame.toPNG(),{flag:'wx'});
+      }
+      // Traverse the secondary samples in the packaged, offline renderer.
+      const controls=await contents.executeJavaScript(`(async()=>{
+        const lab=document.querySelector('#lab-host').shadowRoot;
+        const count=()=>lab.querySelector('.plot')?.querySelectorAll('[data-node]').length;
+        async function select(key,id,expected) {
+          const control=lab.querySelector('[data-key='+key+']');
+          control.value=id;
+          control.dispatchEvent(new Event('change',{bubbles:true}));
+          for(let i=0;i<100;i++){
+            await new Promise(resolve=>setTimeout(resolve,75));
+            const field=lab.querySelector('[data-key='+key+']');
+            if(field?.value===id && !field.disabled && count()===expected &&
+               (id!=='~format'||lab.querySelector('.body').textContent.includes('5.809')))return count();
+          }
+          throw new Error('Offline study control did not refresh');
+        }
+        const input=await select('experiment','~inputs',24);
+        const edits=await select('experiment','~edits',42);
+        const rejected=await select('experiment','~rejected',48);
+        const format=await select('experiment','~format',24);
+        const checked=await select('filter-checked','tasks',12);
+        return {input,edits,rejected,format,checked};
+      })()`);
+      fs.writeFileSync(smoke,JSON.stringify({ok:true,mode,version:health.version,points,controls}),{flag:'wx'});
       app.quit();
       return;
     }
     await delay(100);
   }
-  throw new Error('Replay did not paint: ' + await contents.executeJavaScript("[document.hidden,document.body.dataset.mode,document.querySelector('#sum-tps')?.textContent].join('/')"));
+  throw new Error('Dashboard did not paint: ' + await contents.executeJavaScript("[document.hidden,document.body.dataset.mode,document.querySelector('#sum-tps')?.textContent].join('/')"));
 }
 
-async function switchMode(mode) {
+async function switchMode(mode, remember=true) {
   if (busy || quitting || !valid.mode.includes(mode)) return;
   busy=true;
   controller=new AbortController();
@@ -129,15 +173,21 @@ async function switchMode(mode) {
     signal.throwIfAborted();
     const {url,health}=engine;
     const contents=newView(url);
-    await contents.loadURL(url);
+    await contents.loadURL(!smoke && app.commandLine.hasSwitch('research') ? url+'#research' : url);
     signal.throwIfAborted();
     view.setVisible(true);
     if (!smoke) contents.focus();
-    settings.mode=mode;
-    save();
+    if (openBrowserOnce) {
+      openBrowserOnce=false;
+      openLabBrowser();
+    }
+    if (remember) {
+      settings.mode=mode;
+      save();
+    }
     send({status:'ready',version:health.version,message:mode==='replay' ? 'Gemma 4 · RTX 2080' :
       mode==='attach' ? '127.0.0.1:11434' : tr('4 slots · Local only','4 个槽位 · 仅本机')});
-    if (smoke) await smokeResult(contents,health);
+    if (smoke) await smokeResult(contents,health,mode);
   } catch(error) {
     closeView();
     await engine?.stop();
@@ -162,6 +212,15 @@ async function chooseFolder() {
   await switchMode(state.mode==='spec'?'spec':'local');
 }
 
+// Only the validated, owned Rust listener from startEngine can be opened.
+// No URL or filesystem path is accepted from the web renderer.
+function openLabBrowser() {
+  if (engine && /^http:\/\/127\.0\.0\.1:\d{1,5}\/$/.test(engine.url)) {
+    shell.openExternal(engine.url+'#research').catch(()=>{
+      dialog.showErrorBox('Ollama HUD',tr('Could not open the browser.','无法打开浏览器。'));
+    });
+  }
+}
 async function action(op) {
   if (busy || quitting) { send(); return; }
   if (op==='choose') return chooseFolder();
@@ -190,7 +249,9 @@ function menu() {
       ...(!mac?[{role:'quit'}]:[])
     ]},
     {role:'editMenu'},
-    {label:tr('View','显示'),submenu:[{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'},{role:'togglefullscreen'}]},
+    {label:tr('View','显示'),submenu:[
+      {label:tr('Open Research Lab in browser','在浏览器中打开研究实验室'),accelerator:'CmdOrCtrl+Shift+L',click:openLabBrowser},
+      {type:'separator'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'},{role:'togglefullscreen'}]},
     {role:'windowMenu'}
   ]));
 }
@@ -203,7 +264,7 @@ async function launch() {
   hudSession.on('will-download',(event,item,source)=>{
     const origin=engine && new URL(engine.url).origin;
     if(!view || view.webContents!==source || !origin || !item.getURL().startsWith('blob:'+origin+'/')
-      || !/\.(csv|json)$/i.test(item.getFilename())) event.preventDefault();
+      || !/\.(csv|json|html|svg|png)$/i.test(item.getFilename())) event.preventDefault();
     // Electron's default save dialog keeps the destination under user control.
   });
   win=new BrowserWindow({
@@ -226,14 +287,15 @@ async function launch() {
   });
   menu();
   await win.loadFile(path.join(__dirname,'shell.html'));
-  let initial=settings.mode;
+  const override=launchMode(app.commandLine);
+  let initial=override || settings.mode;
   if (!smoke && !initial && !bundled) {
     try {
       const res=await fetch('http://127.0.0.1:11434/api/version',{signal:AbortSignal.timeout(900),redirect:'error'});
       if (res.ok && typeof (await res.json()).version==='string') initial='attach';
     } catch { /* No user service on the default port. */ }
   }
-  await switchMode(smoke?'replay':(initial || (bundled?'local':'replay')));
+  await switchMode(smoke?(override || 'replay'):(initial || (bundled?'local':'replay')), !override && !smoke);
 }
 
 if(!app.requestSingleInstanceLock()) app.quit();

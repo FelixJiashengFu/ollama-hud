@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::drafts::DraftStats;
 use crate::models::{FlightRecord, HistoryPoint, RecorderStatus, Snapshot};
 
 static WIN_USER_RX: LazyLock<Regex> =
@@ -169,7 +170,7 @@ impl FlightRecorder {
                 if let Some(Value::Array(runners)) = obj.get_mut("runners") {
                     for r in runners {
                         if let Some(ro) = r.as_object_mut() {
-                            for field in ["cmd", "flags", "props", "meta", "load"] {
+                            for field in ["cmd", "flags", "props", "meta", "load", "recentTasks"] {
                                 if let Some(fv) = ro.remove(field) {
                                     ro.insert(field.into(), intern(field, fv));
                                 }
@@ -240,19 +241,77 @@ pub struct LoadedRecording {
     pub flights: Vec<FlightRecord>,
 }
 
+// A malformed optional extension should not make an otherwise usable legacy
+// recording unreadable, and must not supply fabricated per-request counters.
+fn check_evidence(
+    drafts: &mut Option<DraftStats>,
+    decoded: Option<u64>,
+    port: Option<u16>,
+    task: Option<i64>,
+    slot: Option<i64>,
+    cancelled: bool,
+) {
+    let Some(evidence) = drafts else { return };
+    if cancelled {
+        *evidence = DraftStats::missing("cancelled", "cancelled_request");
+    } else if !evidence.is_consistent(decoded) {
+        *evidence = DraftStats::missing("invalid", "invalid_recorded_counters");
+    } else if evidence.port.zip(port).is_some_and(|(a, b)| a != b)
+        || evidence.task_id.zip(task).is_some_and(|(a, b)| a != b)
+        || evidence.slot_id.zip(slot).is_some_and(|(a, b)| a != b)
+    {
+        *evidence = DraftStats::missing("ambiguous", "recording_identity_mismatch");
+    }
+}
+
 impl LoadedRecording {
     pub fn from_file(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read recording file: {}", path.display()))?;
-        let rec: RecordingFile = serde_json::from_str(&raw)
+        let mut rec: RecordingFile = serde_json::from_str(&raw)
             .with_context(|| format!("invalid recording JSON: {}", path.display()))?;
 
+        for flight in &mut rec.flights {
+            check_evidence(
+                &mut flight.drafts,
+                flight.decoded,
+                flight.port,
+                None,
+                None,
+                matches!(
+                    flight.done_reason.as_deref(),
+                    Some("cancelled" | "canceled")
+                ),
+            );
+        }
         let mut frames = Vec::with_capacity(rec.frames.len());
         for (idx, mut fv) in rec.frames.into_iter().enumerate() {
             resolve_refs(&mut fv, &rec.statics, 0, &mut 250_000)
                 .with_context(|| format!("failed to resolve statics in frame {}", idx + 1))?;
-            let snap: Snapshot =
+            let mut snap: Snapshot =
                 serde_json::from_value(fv).context("failed to decode frame into Snapshot")?;
+            for sortie in &mut snap.sorties {
+                check_evidence(
+                    &mut sortie.drafts,
+                    Some(sortie.decoded),
+                    Some(sortie.port),
+                    sortie.task_id,
+                    sortie.slot_id,
+                    sortie.cancelled == Some(true),
+                );
+            }
+            for runner in &mut snap.runners {
+                for task in runner.recent_tasks.iter_mut().chain(runner.task.iter_mut()) {
+                    check_evidence(
+                        &mut task.drafts,
+                        task.tg_tokens,
+                        Some(runner.port),
+                        Some(task.id),
+                        task.slot_id,
+                        task.cancelled == Some(true),
+                    );
+                }
+            }
             frames.push(snap);
         }
         anyhow::ensure!(!frames.is_empty(), "recording contains zero frames");
@@ -296,6 +355,14 @@ impl LoadedRecording {
             shift(&mut so.end);
         }
         for r in &mut s.runners {
+            for task in r.recent_tasks.iter_mut().chain(r.task.iter_mut()) {
+                if let Some(t) = &mut task.observed_at {
+                    shift(t);
+                }
+                if let Some(t) = &mut task.finished_observed_at {
+                    shift(t);
+                }
+            }
             if let Some(so) = &mut r.sortie {
                 shift(&mut so.t0);
                 if let Some(tf) = &mut so.t_first {

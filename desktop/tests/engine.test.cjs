@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { startEngine } = require('../app/engine.cjs');
@@ -20,7 +22,7 @@ const mock = String.raw`
     } else if (req.url === '/api/health') {
       attempts++;
       res.end(JSON.stringify({ engine: attempts === 1 ? 'other' : 'rust',
-        ok: attempts !== 2, ollamaOk: false, attempts }));
+        ok: attempts !== 2, ollamaOk: false, attempts, tmp:require('node:os').tmpdir() }));
     } else res.writeHead(404).end();
   });
   server.listen(0, '127.0.0.1', () => {
@@ -35,6 +37,62 @@ const mock = String.raw`
 
 const options = {binary:process.execPath, cwd:__dirname, args:['-e', mock]};
 const timeout = {timeout:15000};
+
+test('private temporary logs are removed when the engine exits', timeout, async t => {
+  const engine=await startEngine(options);
+  t.after(engine.stop);
+  const dir=engine.health.tmp;
+  assert.equal(path.relative(path.dirname(dir),fs.realpathSync.native(os.tmpdir())),'');
+  assert.match(path.basename(dir),/^ollama-hud-session-/);
+  const file=path.join(dir,'private.log');
+  fs.writeFileSync(file,'private synthetic test');
+  await engine.stop();
+  assert.equal(engine.cleanupStatus,'cleared');
+  assert.equal(fs.existsSync(file),false);
+  assert.equal(fs.existsSync(dir),false);
+});
+
+test('a transient Windows sharing error retries only the original session', timeout, async t=>{
+  const engine=await startEngine(options);
+  t.after(engine.stop);
+  const dir=engine.health.tmp;
+  const remove=fs.promises.rm;
+  let calls=0;
+  t.mock.method(fs.promises,'rm',async (target,opts)=>{
+    if (target===dir && ++calls===1) throw Object.assign(new Error('busy'),{code:'EBUSY'});
+    return remove(target,opts);
+  });
+  await engine.stop();
+  assert.equal(calls,2);
+  assert.equal(engine.cleanupStatus,'cleared');
+  assert.equal(fs.existsSync(dir),false);
+});
+
+test('a replacement directory must survive session cleanup',timeout,async t=>{
+  const engine=await startEngine(options);
+  t.after(engine.stop);
+  const dir=engine.health.tmp;
+  const parent=fs.realpathSync.native(os.tmpdir());
+  assert.equal(path.relative(parent,path.dirname(fs.realpathSync.native(dir))),'');
+  assert.match(path.basename(dir),/^ollama-hud-session-/);
+  const moved=dir+'-original';
+  assert.equal(fs.existsSync(moved),false);
+  fs.renameSync(dir,moved);
+  fs.mkdirSync(dir);
+  const file=path.join(dir,'unrelated.txt');
+  fs.writeFileSync(file,'untouched',{flag:'wx'});
+  t.after(()=>{
+    fs.unlinkSync(file);
+    fs.rmdirSync(dir);
+    fs.rmdirSync(moved);
+  });
+  const warning=t.mock.method(console,'warn',()=>{});
+  await engine.stop();
+  assert.equal(engine.cleanupStatus,'identity-changed');
+  assert.equal(fs.readFileSync(file,'utf8'),'untouched');
+  assert.equal(warning.mock.calls.length,1);
+  assert.ok(!String(warning.mock.calls[0].arguments).includes(dir));
+});
 
 test('stop also closes the private server running in a descendant', timeout, async t => {
   const launcher = "require('node:child_process').spawn(process.execPath,['-e',process.argv[1]],{stdio:'inherit'})";
