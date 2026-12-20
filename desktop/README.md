@@ -1,21 +1,21 @@
 # Ollama HUD Desktop
 
-**macOS (Apple Silicon / Intel), Windows x64, Linux x64** · [Desktop builds](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml) · [中文说明](#桌面版)
+**macOS (Apple Silicon / Intel), Windows x64, Linux x64** · [v0.5.0 release](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.5.0) · [中文说明](#桌面版)
 
 Ollama HUD Desktop runs the Rust engine in an app window. You can use the bundled replay immediately, with no browser, terminal or model server. For live inference, connect to Ollama on this machine or choose a local model library. The app does not automatically download a model.
 
 ## Get the app
 
-Open the latest successful **Desktop** workflow on `main` and download the artifact for your platform. GitHub requires a signed-in account for Actions artifacts. Extract the outer zip, check the inner archive against `SHA256SUMS.txt`, then extract the archive.
+Download the archive for your platform. Check its SHA-256 against [the release checksum file](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/SHA256SUMS.txt) and extract it.
 
-| Platform | Artifact suffix | Launch |
+| Platform | Download | Launch |
 | --- | --- | --- |
-| Apple Silicon | `aarch64-apple-darwin` | Move **Ollama HUD.app** to Applications and open it. |
-| Intel Mac | `x86_64-apple-darwin` | Move **Ollama HUD.app** to Applications and open it. |
-| Windows x64 | `x86_64-pc-windows-msvc` | Run **Ollama HUD.exe** inside its extracted folder. Keep the other files alongside it. |
-| Linux x64 | `x86_64-unknown-linux-gnu` | Extract the tarball and launch **ollama-hud-desktop** in its folder on a graphical desktop with GTK and Chromium dependencies. |
+| Windows x64 | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-win32-x64.zip) | Run **Ollama HUD.exe** inside the extracted folder. |
+| macOS Apple Silicon | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-arm64.zip) | Open **Ollama HUD.app**. |
+| macOS Intel | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-x64.zip) | Open **Ollama HUD.app**. |
+| Linux x64 | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-linux-x64.tar.gz) | Run **ollama-hud-desktop** on a graphical desktop. |
 
-These are community builds. macOS packages have an ad-hoc signature without Apple notarization. Windows builds have no Authenticode signature. Check provenance before running. The v0.4.0 CLI release predates this desktop client.
+These are community builds. macOS packages have an ad-hoc signature without Apple notarization. Windows builds have no Authenticode signature. Check provenance before running.
 
 ## Choose an engine
 
@@ -60,8 +60,8 @@ For a private, offline Apple Silicon build you can pass `--no-archive --local-ru
 
 桌面端将实验保存在应用数据目录的 `records/experiments-v1` 中。连接现有服务、本机引擎和投机解码三种模式共用实验记录。切换引擎可能中断实验，可在「实验历史」中恢复或克隆。JSON、CSV、SVG、PNG 和独立 HTML 报告都通过本机保存对话框导出。
 
-从 [Desktop 构建页](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml) 选择最近成功的 `main` 任务，登录 GitHub 后下载对应架构的产物。先解压外层 ZIP，按 `SHA256SUMS.txt` 校验内部压缩包，再解压运行。Mac 打开 **Ollama HUD.app**，Windows 在完整文件夹里启动 **Ollama HUD.exe**，Linux 启动 **ollama-hud-desktop**。Mac 使用本地临时签名，未经 Apple 公证。Windows 包没有 Authenticode 签名。请先核对来源。
+从[下载表](#get-the-app)选择对应架构的压缩包。按 [SHA256SUMS.txt](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/SHA256SUMS.txt) 核验后解压运行。Mac 打开 **Ollama HUD.app**，Windows 在完整文件夹里启动 **Ollama HUD.exe**，Linux 启动 **ollama-hud-desktop**。Mac 使用本地临时签名，未经 Apple 公证。Windows 包没有 Authenticode 签名。请先核对来源。
 
 窗口顶部可切换四种模式。离线回放无需 Ollama。已有服务模式连接本机 11434 端口，关闭 App 时会保留该服务。本机引擎和投机解码模式会启动独立的 Ollama 进程，标准包需要另装 Ollama 和模型。可选择含 `manifests` 和 `blobs` 的模型目录。投机解码需运行器支持，建议在「模型层与缓存分配」查看是否生效。
 
-切换模式、重启或退出前，请先导出需要保留的结果。App 会记住界面语言、布局、模式和所选模型库路径。独立模式使用临时日志。桌面版与 v0.4.0 命令行发布包分开构建。
+切换模式、重启或退出前，请先导出需要保留的结果。App 会记住界面语言、布局、模式和所选模型库路径。独立模式使用临时日志。桌面版和命令行版均可从 [v0.5.0 发布页](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.5.0)下载。

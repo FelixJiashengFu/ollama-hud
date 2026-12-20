@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 · main, no release tag
+## 0.5.0
 
 ### Inference evidence
 
@@ -26,7 +26,8 @@
 - Avoid publishing prompt text, model responses and unbounded task identifiers in telemetry. Windows child-process jobs cover isolated engines and long-running GPU samplers.
 - Track runner working set within short requests. Protect private log rotation, reject incomplete studies in pooled analyses and pause on terminal shutdown.
 - Scope private dashboards to their own Ollama process trees. Report current slot count and unanimous slot flags, retry startup metadata and ignore replies from a replaced runner.
-- The v0.4.0 M2 measurements remain historical references. This update does not create a new GitHub Release.
+- The v0.4.0 M2 measurements remain historical references.
+- Publish downloads for the desktop app and CLI on Windows x64, macOS Apple Silicon and Intel, and Linux x64. Verify them with the same SHA-256 manifest.
 
 ## 0.4.0
 

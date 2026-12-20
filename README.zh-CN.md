@@ -7,9 +7,20 @@
 
 Ollama 座舱是用 Rust 编写的本地 [Ollama](https://ollama.com/) 推理与监控工具。在网页或终端查看模型加载、预填充和解码，录制一次会话，再回放变慢的时刻，对照同一台机器上的运行结果。
 
-**[独立桌面 App](desktop/README.md#桌面版)** · 支持 macOS、Windows 和 Linux，无需浏览器。[下载桌面版构建](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml)，直接体验离线回放，或连接本机 Ollama。
+**[独立桌面 App](desktop/README.md#桌面版)** · 支持离线回放，也可连接本机 Ollama。
 
-**主分支 v0.5.0** · [浏览器查看真实配对](https://felixjiashengfu.github.io/ollama-hud/#research) · [研究实验室指南](docs/research-lab.md#研究实验室) · [指标与计算方法](docs/lab-methods.md#研究实验室指标手册) · [逐请求草稿归属](docs/draft-telemetry.md#如何核对草稿统计) · [实测与复现](PERF.md)
+**[v0.5.0 发布说明](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.5.0)** · [浏览器查看真实配对](https://felixjiashengfu.github.io/ollama-hud/#research) · [研究实验室指南](docs/research-lab.md#研究实验室) · [指标与计算方法](docs/lab-methods.md#研究实验室指标手册) · [逐请求草稿归属](docs/draft-telemetry.md#如何核对草稿统计) · [实测与复现](PERF.md)
+
+## 下载 v0.5.0
+
+| 平台 | 桌面版 | 命令行版 |
+| --- | --- | --- |
+| Windows x64 | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-win32-x64.zip) | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-pc-windows-msvc.zip) |
+| macOS Apple Silicon | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-arm64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-x64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-apple-darwin.tar.gz) |
+| Linux x64 | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-linux-x64.tar.gz) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-unknown-linux-gnu.tar.gz) |
+
+[下载全部软件包的 SHA-256 清单](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/SHA256SUMS.txt)。
 
 ## 什么时候开启 N-gram 投机解码？
 
@@ -17,7 +28,7 @@ Ollama 座舱是用 Rust 编写的本地 [Ollama](https://ollama.com/) 推理与
 
 ![Windows 实机研究实验室。每个散点来自同一任务的关闭和开启配对。右侧比较不同任务，并保留无候选的计时结果。](docs/views/research-zh.png)
 
-按 **Alt+L** 或点击「研究实验室」。选择散点可核对两次请求的编号、首段输出、解码、前缀复用、质量检查和草稿记录。在线演示只读。要在本机启动实验，请编译当前源码，或使用同一提交的[桌面构建](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml)。[旧版 v0.4.0 下载包](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) 不含研究实验室。
+按 **Alt+L** 或点击「研究实验室」。选择散点可核对两次请求的编号、首段输出、解码、前缀复用、质量检查和草稿记录。在线演示只读。本机运行请使用上方下载包。
 
 | 任务 | 采纳 / 提出 | 加权采纳率 | 关闭耗时中位数 | 开启耗时中位数 | 配对加速比 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -153,7 +164,7 @@ ollama run qwen3:4b
 
 ### 发布包构建目标
 
-源码方式可以独立使用。由版本标签触发的工作流会打包二进制文件、内置回放、双语 README、文档资源、对应平台的启动脚本和用于复测与独立校验的 Python 脚本。实时推理还需要另行安装 Ollama 和模型。如果发布页已提供当前版本的压缩包，解压后在 macOS 或 Linux 上运行 `./ollama-hud --open`，在 Windows PowerShell 中运行 `.\ollama-hud.exe --open`。可使用发布页中的 `SHA256SUMS.txt` 校验下载文件。
+从上方下载对应平台的命令行版。解压后，在 macOS 或 Linux 上运行 `./ollama-hud --open`，在 Windows PowerShell 中运行 `.\ollama-hud.exe --open`。实时推理需要本机已安装 Ollama 和模型。
 
 | 平台 | 构建目标 | 压缩包名称 |
 | --- | --- | --- |

@@ -7,9 +7,20 @@
 
 Ollama HUD is a Rust dashboard for local [Ollama](https://ollama.com/) models. Watch loading, prompt processing and generation in the Web cockpit or terminal. Record a session, replay a slowdown and compare runs on the same hardware.
 
-**[Desktop app](desktop/README.md)** · Open the HUD in its own window on macOS, Windows or Linux. [Download a desktop build](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml) for offline replay or connect your local Ollama.
+**[Desktop app](desktop/README.md)** · Play back a recording offline or connect to your local Ollama.
 
-**v0.5.0 on main** · [Explore measured pairs in your browser](https://felixjiashengfu.github.io/ollama-hud/#research) · [Research Lab guide](docs/research-lab.md) · [How measurements work](docs/lab-methods.md) · [Draft attribution](docs/draft-telemetry.md) · [Reproduction and results](PERF.md)
+**[v0.5.0 release notes](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.5.0)** · [Explore measured pairs in your browser](https://felixjiashengfu.github.io/ollama-hud/#research) · [Research Lab guide](docs/research-lab.md) · [How measurements work](docs/lab-methods.md) · [Draft attribution](docs/draft-telemetry.md) · [Reproduction and results](PERF.md)
+
+## Download v0.5.0
+
+| Platform | Desktop app | CLI |
+| --- | --- | --- |
+| Windows x64 | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-win32-x64.zip) | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-pc-windows-msvc.zip) |
+| macOS Apple Silicon | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-arm64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-x64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-apple-darwin.tar.gz) |
+| Linux x64 | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-linux-x64.tar.gz) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-unknown-linux-gnu.tar.gz) |
+
+[SHA-256 checksums for all packages](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/SHA256SUMS.txt).
 
 ## When does N-gram drafting help?
 
@@ -17,7 +28,7 @@ Ollama HUD is a Rust dashboard for local [Ollama](https://ollama.com/) models. W
 
 ![Live Research Lab on Windows. Each point links a measured draft acceptance rate with the OFF/ON elapsed-time ratio of the same task. The workload chart includes requests with no proposals.](docs/views/research-en.png)
 
-Press **Alt+L** from the HUD or open **Research Lab**. Select a point to inspect both request IDs, first text, decode time, cache hits, output checks and draft evidence. The browser demo opens a read-only study. To start a study locally, build the current source or use a [Desktop build](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml) from the same commit. The [v0.4.0 archives](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) predate Research Lab.
+Press **Alt+L** from the HUD or open **Research Lab**. Select a point to inspect both request IDs, first text, decode time, cache hits, output checks and draft evidence. The browser demo opens a read-only study. Use a package above to start a study locally.
 
 | Task | Accepted / proposed | Acceptance | Median OFF | Median ON | Paired speedup |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -153,7 +164,7 @@ To put the HUD executable on your Cargo bin path, run `cargo install --path . --
 
 ### Release package targets
 
-The source build above works independently of GitHub Releases. The tag-based workflow packages the binary, replay, READMEs, documentation, platform launchers and Python scripts for benchmarking and auditing the measurements. Install Ollama and a model separately for live inference. If an archive is listed for your version, extract it and run `./ollama-hud --open` on macOS or Linux or `.\ollama-hud.exe --open` in PowerShell. Verify its SHA-256 against the release's `SHA256SUMS.txt`.
+Download the CLI archive for your platform above. Extract it and run `./ollama-hud --open` on macOS or Linux, or `.\ollama-hud.exe --open` in PowerShell. Live inference requires local Ollama and a model.
 
 | Platform | Target | Archive name |
 | --- | --- | --- |
