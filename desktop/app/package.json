@@ -1,0 +1,9 @@
+{
+  "name": "ollama-hud-desktop",
+  "productName": "Ollama HUD",
+  "private": true,
+  "description": "Local inference and telemetry for Ollama",
+  "author": "Jiasheng Fu",
+  "license": "MIT",
+  "main": "main.cjs"
+}

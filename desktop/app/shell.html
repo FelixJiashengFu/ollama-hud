@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ollama HUD</title>
+  <link rel="stylesheet" href="./shell.css">
+  <script defer src="./shell.js"></script>
+</head>
+<body data-status="starting">
+  <header>
+    <span id="status" role="status"></span>
+    <label class="picker">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="5" width="14" height="14" rx="3"/>
+        <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>
+        <rect x="9" y="9" width="6" height="6" rx="1"/>
+      </svg>
+      <select id="engine-mode" disabled>
+        <option value="local">Local engine</option>
+        <option value="spec">Speculative</option>
+        <option value="attach">Running Ollama</option>
+        <option value="replay">Offline replay</option>
+      </select>
+      <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    </label>
+    <span id="detail"></span>
+    <button id="choose" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 18V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2M3 18l2-7h17l-2 7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+      </svg>
+      <span>Choose model folder</span>
+    </button>
+    <button id="restart" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 1 7M3 4v6h6"/></svg>
+      <span>Restart</span>
+    </button>
+  </header>
+  <main>
+    <section>
+      <img src="./icon.png" alt="" width="124" height="124">
+      <h1>Ollama HUD</h1>
+      <div id="version"></div>
+      <div id="progress" aria-hidden="true"></div>
+      <p id="message" role="status"></p>
+      <div id="recovery" hidden>
+        <button id="retry">Retry</button>
+        <button id="replay">Offline replay</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

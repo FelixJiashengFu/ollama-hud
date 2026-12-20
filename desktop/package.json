@@ -1,0 +1,12 @@
+{
+  "name": "ollama-hud-desktop-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "package": "node package.mjs",
+    "test": "node --test tests/*.test.cjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1"
+  }
+}

@@ -7,6 +7,8 @@
 
 Ollama 座舱是用 Rust 编写的本地 [Ollama](https://ollama.com/) 推理与监控工具。在网页或终端查看模型加载、预填充和解码，录制一次会话，再回放变慢的时刻，对照同一台机器上的运行结果。
 
+**[独立桌面 App](desktop/README.md#桌面版)** · 支持 macOS、Windows 和 Linux，无需浏览器。[下载桌面版构建](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml)，直接体验离线回放，或连接本机 Ollama。
+
 **v0.4.0 新版** · [下载对应平台的压缩包](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) · [开启并行推理](#并行推理与投机解码) · [复用长提示词](#预热与批量推理) · [复现实测](PERF.md)
 
 ## Apple M2 实机推理
