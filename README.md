@@ -7,6 +7,8 @@
 
 Ollama HUD is a Rust dashboard for local [Ollama](https://ollama.com/) models. Watch loading, prompt processing and generation in the Web cockpit or terminal. Record a session, replay a slowdown and compare runs on the same hardware.
 
+**[Desktop app](desktop/README.md)** · Open the HUD in its own window on macOS, Windows or Linux. [Download a desktop build](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/desktop.yml) for offline replay or connect your local Ollama.
+
 **New in v0.4.0** · [Download for your platform](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) · [Run parallel batches](#parallel-batches-and-speculative-decoding) · [Reuse long prompts](#preload-and-batch-inference) · [Reproduce the benchmarks](PERF.md)
 
 ## Live inference on Apple M2

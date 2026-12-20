@@ -1,0 +1,150 @@
+name: Desktop
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Desktop (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            bin: ollama-hud.exe
+            app: out/Ollama HUD-win32-x64/Ollama HUD.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            arch: arm64
+            bin: ollama-hud
+            app: out/Ollama HUD-darwin-arm64/Ollama HUD.app/Contents/MacOS/Ollama HUD
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            arch: x64
+            bin: ollama-hud
+            app: out/Ollama HUD-darwin-x64/Ollama HUD.app/Contents/MacOS/Ollama HUD
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            arch: x64
+            bin: ollama-hud
+            app: out/Ollama HUD-linux-x64/ollama-hud-desktop
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      APP: ${{ matrix.app }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.target }}
+
+      - name: Build embedded HUD
+        working-directory: .
+        run: cargo build --locked --release --target ${{ matrix.target }}
+
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: Package desktop app
+        run: npm run package -- --arch ${{ matrix.arch }} --hud ../target/${{ matrix.target }}/release/${{ matrix.bin }}
+
+      - name: Verify archive and SHA-256
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { createReadStream, readFileSync, readdirSync } from 'node:fs';
+          const suffix = process.platform === 'linux' ? '.tar.gz' : '.zip';
+          const archives = readdirSync('dist').filter(name => name.endsWith(suffix));
+          assert.equal(archives.length, 1);
+          const [name] = archives;
+          const hash = createHash('sha256');
+          for await (const chunk of createReadStream('dist/' + name)) hash.update(chunk);
+          const expected = readFileSync('dist/SHA256SUMS.txt', 'utf8').trim();
+          assert.equal(expected, hash.digest('hex') + '  ' + name);
+          console.log(expected);
+          JS
+
+      - name: Verify macOS executable architectures
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          hud="../target/${{ matrix.target }}/release/ollama-hud"
+          file "$APP" "$hud"
+          for binary in "$APP" "$hud"; do
+            lipo "$binary" -verify_arch "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}"
+          done
+
+      # Cross-compiled macOS builds only run the architecture check above.
+      - name: Smoke test offline replay (macOS and Linux)
+        if: runner.os != 'Windows' && runner.arch == matrix.arch
+        shell: bash
+        timeout-minutes: 2
+        env:
+          HUD_DESKTOP_SMOKE: ${{ runner.temp }}/hud-desktop-smoke.json
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a "$APP" --no-sandbox
+          else
+            "$APP"
+          fi
+
+      - name: Smoke test offline replay (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 2
+        env:
+          HUD_DESKTOP_SMOKE: ${{ runner.temp }}/hud-desktop-smoke.json
+        run: |
+          $appPath = (Resolve-Path -LiteralPath $env:APP).Path
+          $process = Start-Process -FilePath $appPath -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Desktop exited with code $($process.ExitCode)" }
+
+      - name: Check replay status and embedded HUD version
+        if: runner.arch == matrix.arch
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const file = join(process.env.RUNNER_TEMP, 'hud-desktop-smoke.json');
+          const result = JSON.parse(readFileSync(file, 'utf8'));
+          const cargo = readFileSync('../Cargo.toml', 'utf8');
+          const version = cargo.match(/^version\s*=\s*"([^"]+)"/m)[1];
+          assert.equal(result.ok, true);
+          assert.equal(result.mode, 'replay');
+          assert.equal(result.version, version);
+          console.log('Offline replay OK, HUD ' + version);
+          JS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ollama-hud-desktop-${{ matrix.target }}
+          path: |
+            desktop/dist/*.zip
+            desktop/dist/*.tar.gz
+            desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,8 @@
+{
+  "name": "ollama-hud-desktop",
+  "productName": "Ollama HUD",
+  "private": true,
+  "description": "Local inference and telemetry for Ollama",
+  "license": "MIT",
+  "main": "main.cjs"
+}
