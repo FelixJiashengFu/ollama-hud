@@ -1022,6 +1022,8 @@ function applyLanguage(value) {
   payloadKey = smsKey = logKey = null;
   if (snap) onSnap(snap);
   else { renderLink(); updateLog(); }
+  // Layer placement can stay constant while its canvas labels change language.
+  invalidateAll();
 }
 
 function renderGuide() {

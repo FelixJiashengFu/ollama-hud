@@ -5,9 +5,35 @@
 [![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
 [![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Ollama HUD is a Rust telemetry dashboard for Ollama. Use the Web cockpit or terminal UI to see whether a request is loading, processing its prompt or generating tokens. Compare decode throughput and time to first token, inspect GPU memory and KV-cache placement when exposed by the runtime, and capture a replay to investigate the same session later. [Ollama](https://ollama.com/)
+Ollama HUD is a Rust dashboard for local [Ollama](https://ollama.com/) models. Watch loading, prompt processing and generation in the Web cockpit or terminal. Record a session, replay a slowdown and compare runs on the same hardware.
 
-The live Rust HUD supports [preloading and batch inference](#preload-and-batch-inference) with elapsed time and cache counters for comparing scheduling policies.
+**New in v0.4.0** · [Download for your platform](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) · [Run parallel batches](#parallel-batches-and-speculative-decoding) · [Reuse long prompts](#preload-and-batch-inference) · [Reproduce the benchmarks](PERF.md)
+
+## Live inference on Apple M2
+
+Four independent requests generated **384 tokens in 1.11 s** at four-way concurrency, down from 3.13 s sequentially. Aggregate throughput rose from **122.5 to 347.3 tok/s**. The median first-token wait per dispatched request rose from 10.7 to 23.7 ms. Only **5 of 20** paired answers matched exactly with the same seed, so serial execution remains the default.
+
+![Live Bench Lab showing the three calibration profiles, batch throughput, first-token latency and an answer comparison](docs/views/parallel-en.png)
+
+*One live run in v0.4.0. The table below reports medians from separate controlled trials. The [online demo](https://felixjiashengfu.github.io/ollama-hud/) uses recorded telemetry.*
+
+### Which optimization helps?
+
+Apple M2 · 16 GiB unified memory · Metal · Ollama 0.40.25 · `qwen2.5:0.5b` Q4_K_M · 2,048-token context. Each row compares paired runs on the same machine. Five pairs per row, except three for duplicate merging.
+
+| Workload | Baseline → setting | Median elapsed time | Change |
+| --- | --- | ---: | ---: |
+| 4 independent requests, 96 tokens each | Serial → 4 parallel | 3,135 → 1,106 ms | **64.7% less** |
+| 9 questions with shared background | Input order → prefix groups | 3,205 → 1,675 ms | **47.7% less** |
+| Same questions without the shared background | Input order → prefix groups | 1,095 → 1,052 ms | 3.9% less, ranges overlap |
+| 4 requests including 2 exact repeats | Generate all → reuse 2 answers | 3,182 → 1,611 ms | 49.4% less |
+| Copy a record, first 128 tokens | N-gram drafts off → on | 1,148 → 244 ms | **78.7% less** |
+| Edit one value, first 128 tokens | N-gram drafts off → on | 1,106 → 348 ms | **68.5% less** |
+| Free-form explanation, first 128 tokens | N-gram drafts off → on | 1,131 → 1,240 ms | **9.7% more** |
+
+Prefix grouping preserved all 45 paired answers on the shared-background workload. Drafting preserved all 15 paired outputs at temperature 0 across the three single-request tasks. Exact matches measure consistency. Check answer quality separately. Preloading moved about 542 ms of work ahead of the request, reducing the subsequent first-token wait from 593 to 65 ms.
+
+[Methods and limits](PERF.md) · [Raw batch and preload measurements](docs/benchmarks/m2-prefix.json) · [Raw parallel, merging and draft measurements](docs/benchmarks/m2-parallel.json)
 
 ## What a recording can tell you
 
@@ -58,7 +84,7 @@ To put the HUD executable on your Cargo bin path, run `cargo install --path . --
 
 ### Release package targets
 
-The source build above works independently of GitHub Releases. The tag-based workflow packages the binary, the bundled replay, both READMEs, the documentation assets and the platform launcher. If an archive is listed for your version, extract it and run `./ollama-hud --open` on macOS or Linux or `.\ollama-hud.exe --open` in PowerShell. Verify its SHA-256 against the release's `SHA256SUMS.txt`.
+The source build above works independently of GitHub Releases. The tag-based workflow packages the binary, the bundled replay, both READMEs, the documentation assets and the platform launcher and the three Python benchmark scripts. Install Ollama and a model separately for live inference. If an archive is listed for your version, extract it and run `./ollama-hud --open` on macOS or Linux or `.\ollama-hud.exe --open` in PowerShell. Verify its SHA-256 against the release's `SHA256SUMS.txt`.
 
 | Platform | Target | Archive name |
 | --- | --- | --- |
@@ -119,6 +145,10 @@ ollama-hud launch --parallel 4 --speculative --open
 - **Calibration** uses one warmup and 24 synthetic requests. It tests 1, 2 and 4 concurrent requests twice, choosing the smallest width within 10% of the best conservative throughput. The profile shows the lower throughput and higher median first-token time from the two rounds. Check your own workload before choosing. A higher server slot count increases context memory and first-token latency can rise. [Ollama concurrency](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests)
 - **Exact repeats**. Opt into `--merge-duplicates` with a nonnegative seed to generate a single answer per byte-identical prompt within one batch. Copied rows report a zero-based `reused_from` and null generation counters. The throughput calculation only counts real generations. Leave it off to sample distinct answers.
 - **Local edits**. Try **Local edit** in Test Flight. On tested Ollama 0.40.25, the bundled llama-server reads `LLAMA_ARG_SPEC_TYPE=ngram-simple` and verifies drafts using the same model. This is backend-specific. Check **Layer & cache allocation** for a confirmed implementation name and the most recent task reporting draft acceptance. Missing counters can mean no draft, incompatible logs or ambiguous runner attribution. Ordinary free-form output can slow down. [Measured trade-offs](PERF.md#parallel-batches-and-drafts)
+
+<p align="center"><img src="docs/views/drafts-en.png" width="490" alt="Live N-gram draft acceptance and model placement on the M2 Metal backend"></p>
+
+*In this copy task, the runner accepted 113 of 113 proposed tokens. This is a single task’s draft acceptance rate. It does not measure answer accuracy.*
 
 For the CLI, set `OLLAMA_HOST` to the **Ollama** address printed by `launch`, or pass it via `--ollama`. The client defaults to one request at a time. `--parallel` accepts 1–8, independently of the server slot count.
 

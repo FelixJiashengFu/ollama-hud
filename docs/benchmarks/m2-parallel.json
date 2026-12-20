@@ -1,0 +1,616 @@
+{
+  "hardware": "Apple M2 16 GiB, Metal",
+  "os": "macOS 27.3",
+  "ollama": "0.40.25",
+  "model": "qwen2.5:0.5b Q4_K_M",
+  "runner_slots": 4,
+  "ctx": 2048,
+  "seed": 42,
+  "baseline": "1834874",
+  "source_commit": "9d13f9f",
+  "methods": "See ollama-hud/PERF.md. Warm alternating pairs. CLI comparisons include process startup. Single requests include HTTP streaming to completion. Parallel workloads use 96 tokens per answer. Speculation compares the first 128 tokens at temperature 0. Synthetic data only. Output equivalence does not establish correctness.",
+  "calibration": {
+    "ctx": 2048,
+    "done": true,
+    "elapsed_ms": 4765.580833999999,
+    "model": "qwen2.5:0.5b",
+    "profiles": [
+      {
+        "parallel": 1,
+        "throughput_tps": 121.16344827156455,
+        "ttft_p50_ms": 10.9387915
+      },
+      {
+        "parallel": 2,
+        "throughput_tps": 147.1578204703079,
+        "ttft_p50_ms": 19.898312
+      },
+      {
+        "parallel": 4,
+        "throughput_tps": 318.98416780397395,
+        "ttft_p50_ms": 32.9974165
+      }
+    ],
+    "recommended": 4,
+    "think": false,
+    "trials": [
+      {
+        "decoded": 128,
+        "elapsed_ms": 1056.424209,
+        "parallel": 1,
+        "round": 1,
+        "throughput_tps": 121.16344827156455,
+        "ttft_p50_ms": 10.9387915
+      },
+      {
+        "decoded": 128,
+        "elapsed_ms": 869.8144589999999,
+        "parallel": 2,
+        "round": 1,
+        "throughput_tps": 147.1578204703079,
+        "ttft_p50_ms": 19.898312
+      },
+      {
+        "decoded": 128,
+        "elapsed_ms": 401.273834,
+        "parallel": 4,
+        "round": 1,
+        "throughput_tps": 318.98416780397395,
+        "ttft_p50_ms": 29.228104499999997
+      },
+      {
+        "decoded": 128,
+        "elapsed_ms": 388.262916,
+        "parallel": 4,
+        "round": 2,
+        "throughput_tps": 329.673514325535,
+        "ttft_p50_ms": 32.9974165
+      },
+      {
+        "decoded": 128,
+        "elapsed_ms": 851.11075,
+        "parallel": 2,
+        "round": 2,
+        "throughput_tps": 150.39170871710877,
+        "ttft_p50_ms": 12.3646875
+      },
+      {
+        "decoded": 128,
+        "elapsed_ms": 1047.582834,
+        "parallel": 1,
+        "round": 2,
+        "throughput_tps": 122.18604185337385,
+        "ttft_p50_ms": 10.474125
+      }
+    ]
+  },
+  "parallel": {
+    "model": "qwen2.5:0.5b",
+    "parallel": 4,
+    "prompts": [
+      "Lesson 0. Explain how plants turn sunlight into energy, step by step, in 200 words.",
+      "Lesson 1. Explain how plants turn sunlight into energy, step by step, in 200 words.",
+      "Lesson 2. Explain how plants turn sunlight into energy, step by step, in 200 words.",
+      "Lesson 3. Explain how plants turn sunlight into energy, step by step, in 200 words."
+    ],
+    "medians": {
+      "serial": {
+        "wall_ms": 3134.515542013105,
+        "decoded": 384,
+        "throughput_tps": 122.50696953104932,
+        "generated": 4,
+        "ttft_p50_ms": 10.7237915
+      },
+      "parallel": {
+        "wall_ms": 1105.7671660091728,
+        "decoded": 384,
+        "throughput_tps": 347.2702136616114,
+        "generated": 4,
+        "ttft_p50_ms": 23.740437
+      }
+    },
+    "runs": [
+      {
+        "pair": 1,
+        "serial": {
+          "wall_ms": 3089.2730409977958,
+          "decoded": 384,
+          "throughput_tps": 124.30108795950677,
+          "generated": 4,
+          "ttft_p50_ms": 10.567708
+        },
+        "parallel": {
+          "wall_ms": 1083.45637502498,
+          "decoded": 384,
+          "throughput_tps": 354.42128437441386,
+          "generated": 4,
+          "ttft_p50_ms": 18.5656665
+        },
+        "identical": 1
+      },
+      {
+        "pair": 2,
+        "parallel": {
+          "wall_ms": 1087.2632920218166,
+          "decoded": 384,
+          "throughput_tps": 353.1803223908481,
+          "generated": 4,
+          "ttft_p50_ms": 18.754125000000002
+        },
+        "serial": {
+          "wall_ms": 3096.39099999913,
+          "decoded": 384,
+          "throughput_tps": 124.01534560722722,
+          "generated": 4,
+          "ttft_p50_ms": 10.264250500000001
+        },
+        "identical": 1
+      },
+      {
+        "pair": 3,
+        "serial": {
+          "wall_ms": 3161.5947500104085,
+          "decoded": 384,
+          "throughput_tps": 121.45769156490907,
+          "generated": 4,
+          "ttft_p50_ms": 10.778896
+        },
+        "parallel": {
+          "wall_ms": 1105.7671660091728,
+          "decoded": 384,
+          "throughput_tps": 347.2702136616114,
+          "generated": 4,
+          "ttft_p50_ms": 23.740437
+        },
+        "identical": 1
+      },
+      {
+        "pair": 4,
+        "parallel": {
+          "wall_ms": 1158.478874975117,
+          "decoded": 384,
+          "throughput_tps": 331.4691431108297,
+          "generated": 4,
+          "ttft_p50_ms": 30.986021
+        },
+        "serial": {
+          "wall_ms": 3135.677584010409,
+          "decoded": 384,
+          "throughput_tps": 122.46157001539648,
+          "generated": 4,
+          "ttft_p50_ms": 10.7237915
+        },
+        "identical": 1
+      },
+      {
+        "pair": 5,
+        "serial": {
+          "wall_ms": 3134.515542013105,
+          "decoded": 384,
+          "throughput_tps": 122.50696953104932,
+          "generated": 4,
+          "ttft_p50_ms": 11.078645999999999
+        },
+        "parallel": {
+          "wall_ms": 1130.2029170037713,
+          "decoded": 384,
+          "throughput_tps": 339.7619969146821,
+          "generated": 4,
+          "ttft_p50_ms": 30.913625
+        },
+        "identical": 1
+      }
+    ]
+  },
+  "merge": {
+    "model": "qwen2.5:0.5b",
+    "parallel": 1,
+    "prompts": [
+      "Lesson 0. Explain how plants turn sunlight into energy, step by step, in 200 words.",
+      "Lesson 1. Explain how plants turn sunlight into energy, step by step, in 200 words.",
+      "Lesson 0. Explain how plants turn sunlight into energy, step by step, in 200 words.",
+      "Lesson 1. Explain how plants turn sunlight into energy, step by step, in 200 words."
+    ],
+    "medians": {
+      "full": {
+        "wall_ms": 3182.038291997742,
+        "decoded": 384,
+        "throughput_tps": 120.6773661290285,
+        "generated": 4,
+        "ttft_p50_ms": 10.898354000000001
+      },
+      "merged": {
+        "wall_ms": 1610.6046250206418,
+        "decoded": 192,
+        "throughput_tps": 119.20988988687357,
+        "generated": 2,
+        "ttft_p50_ms": 10.8473335
+      }
+    },
+    "runs": [
+      {
+        "pair": 1,
+        "full": {
+          "wall_ms": 3126.4220000011846,
+          "decoded": 384,
+          "throughput_tps": 122.82411011688585,
+          "generated": 4,
+          "ttft_p50_ms": 10.019874999999999
+        },
+        "merged": {
+          "wall_ms": 1568.8113329815678,
+          "decoded": 192,
+          "throughput_tps": 122.38565336922883,
+          "generated": 2,
+          "ttft_p50_ms": 10.8473335
+        },
+        "identical": 4
+      },
+      {
+        "pair": 2,
+        "merged": {
+          "wall_ms": 1610.6046250206418,
+          "decoded": 192,
+          "throughput_tps": 119.20988988687357,
+          "generated": 2,
+          "ttft_p50_ms": 10.7960625
+        },
+        "full": {
+          "wall_ms": 3182.038291997742,
+          "decoded": 384,
+          "throughput_tps": 120.6773661290285,
+          "generated": 4,
+          "ttft_p50_ms": 10.898354000000001
+        },
+        "identical": 4
+      },
+      {
+        "pair": 3,
+        "full": {
+          "wall_ms": 3528.8379580015317,
+          "decoded": 384,
+          "throughput_tps": 108.8176914242525,
+          "generated": 4,
+          "ttft_p50_ms": 11.3321665
+        },
+        "merged": {
+          "wall_ms": 1714.6186669997405,
+          "decoded": 192,
+          "throughput_tps": 111.97825131343275,
+          "generated": 2,
+          "ttft_p50_ms": 12.3907705
+        },
+        "identical": 4
+      }
+    ]
+  },
+  "speculative": {
+    "model": "qwen2.5:0.5b",
+    "workloads": {
+      "copy": {
+        "medians": {
+          "baseline": {
+            "wall_ms": 1147.6665000081994,
+            "decode_tps": 112.73917439693349,
+            "ttft_ms": 11.540167004568502,
+            "decoded": 128
+          },
+          "ngram": {
+            "wall_ms": 244.2645840055775,
+            "decode_tps": 557.7001838667794,
+            "ttft_ms": 13.666250015376136,
+            "decoded": 128
+          }
+        },
+        "runs": [
+          {
+            "pair": 1,
+            "baseline": {
+              "wall_ms": 1147.6665000081994,
+              "ttft_ms": 10.952417011139914,
+              "decoded": 128,
+              "decode_tps": 112.73917439693349,
+              "cached": 280
+            },
+            "ngram": {
+              "wall_ms": 249.0386250137817,
+              "ttft_ms": 12.70362501963973,
+              "decoded": 128,
+              "decode_tps": 547.169891976694,
+              "cached": 280
+            },
+            "same_text": true
+          },
+          {
+            "pair": 2,
+            "ngram": {
+              "wall_ms": 244.2645840055775,
+              "ttft_ms": 13.666250015376136,
+              "decoded": 128,
+              "decode_tps": 557.7001838667794,
+              "cached": 280
+            },
+            "baseline": {
+              "wall_ms": 1313.8439999893308,
+              "ttft_ms": 11.082790995715186,
+              "decoded": 128,
+              "decode_tps": 98.46631029042176,
+              "cached": 280
+            },
+            "same_text": true
+          },
+          {
+            "pair": 3,
+            "baseline": {
+              "wall_ms": 1239.0698330127634,
+              "ttft_ms": 11.774083017371595,
+              "decoded": 128,
+              "decode_tps": 104.45551745468018,
+              "cached": 280
+            },
+            "ngram": {
+              "wall_ms": 258.26862498070113,
+              "ttft_ms": 18.413999991025776,
+              "decoded": 128,
+              "decode_tps": 537.2440221109492,
+              "cached": 280
+            },
+            "same_text": true
+          },
+          {
+            "pair": 4,
+            "ngram": {
+              "wall_ms": 232.11754200747237,
+              "ttft_ms": 11.608583008637652,
+              "decoded": 128,
+              "decode_tps": 584.3228018278347,
+              "cached": 280
+            },
+            "baseline": {
+              "wall_ms": 1106.2025839928538,
+              "ttft_ms": 11.540167004568502,
+              "decoded": 128,
+              "decode_tps": 117.02899942034074,
+              "cached": 280
+            },
+            "same_text": true
+          },
+          {
+            "pair": 5,
+            "baseline": {
+              "wall_ms": 1078.2763750175945,
+              "ttft_ms": 12.408334005158395,
+              "decoded": 128,
+              "decode_tps": 120.17639641686563,
+              "cached": 280
+            },
+            "ngram": {
+              "wall_ms": 236.56812502304092,
+              "ttft_ms": 15.08612500037998,
+              "decoded": 128,
+              "decode_tps": 581.8710791890172,
+              "cached": 280
+            },
+            "same_text": true
+          }
+        ]
+      },
+      "edit": {
+        "medians": {
+          "baseline": {
+            "wall_ms": 1106.3456250121817,
+            "decode_tps": 117.24961710671914,
+            "ttft_ms": 12.09075000951998,
+            "decoded": 128
+          },
+          "ngram": {
+            "wall_ms": 348.0470000067726,
+            "decode_tps": 393.012966357476,
+            "ttft_ms": 17.22929099923931,
+            "decoded": 128
+          }
+        },
+        "runs": [
+          {
+            "pair": 1,
+            "baseline": {
+              "wall_ms": 1080.4594170185737,
+              "ttft_ms": 12.09075000951998,
+              "decoded": 128,
+              "decode_tps": 119.89756252002195,
+              "cached": 292
+            },
+            "ngram": {
+              "wall_ms": 329.7093749861233,
+              "ttft_ms": 14.930624980479479,
+              "decoded": 128,
+              "decode_tps": 408.12812672378334,
+              "cached": 292
+            },
+            "same_text": true
+          },
+          {
+            "pair": 2,
+            "ngram": {
+              "wall_ms": 321.65758399059996,
+              "ttft_ms": 11.498667008709162,
+              "decoded": 128,
+              "decode_tps": 414.12556416519726,
+              "cached": 292
+            },
+            "baseline": {
+              "wall_ms": 1080.079334002221,
+              "ttft_ms": 10.975167009746656,
+              "decoded": 128,
+              "decode_tps": 119.83290798892294,
+              "cached": 292
+            },
+            "same_text": true
+          },
+          {
+            "pair": 3,
+            "baseline": {
+              "wall_ms": 1170.0214169977698,
+              "ttft_ms": 11.723750008968636,
+              "decoded": 128,
+              "decode_tps": 110.602263890089,
+              "cached": 292
+            },
+            "ngram": {
+              "wall_ms": 439.79562498861924,
+              "ttft_ms": 25.940833002096042,
+              "decoded": 128,
+              "decode_tps": 321.6953344123531,
+              "cached": 292
+            },
+            "same_text": true
+          },
+          {
+            "pair": 4,
+            "ngram": {
+              "wall_ms": 348.0470000067726,
+              "ttft_ms": 21.682541992049664,
+              "decoded": 128,
+              "decode_tps": 393.012966357476,
+              "cached": 292
+            },
+            "baseline": {
+              "wall_ms": 1106.9258750067092,
+              "ttft_ms": 12.366834009299055,
+              "decoded": 128,
+              "decode_tps": 117.1034105453451,
+              "cached": 292
+            },
+            "same_text": true
+          },
+          {
+            "pair": 5,
+            "baseline": {
+              "wall_ms": 1106.3456250121817,
+              "ttft_ms": 13.196124986279756,
+              "decoded": 128,
+              "decode_tps": 117.24961710671914,
+              "cached": 292
+            },
+            "ngram": {
+              "wall_ms": 377.15162499807775,
+              "ttft_ms": 17.22929099923931,
+              "decoded": 128,
+              "decode_tps": 357.59184243609445,
+              "cached": 292
+            },
+            "same_text": true
+          }
+        ]
+      },
+      "free": {
+        "medians": {
+          "baseline": {
+            "wall_ms": 1130.8071250095963,
+            "decode_tps": 114.78327930448506,
+            "ttft_ms": 11.969457991654053,
+            "decoded": 128
+          },
+          "ngram": {
+            "wall_ms": 1240.2086250076536,
+            "decode_tps": 106.50052584634636,
+            "ttft_ms": 17.39562497823499,
+            "decoded": 128
+          }
+        },
+        "runs": [
+          {
+            "pair": 1,
+            "baseline": {
+              "wall_ms": 1067.5347080104984,
+              "ttft_ms": 10.671124997315928,
+              "decoded": 128,
+              "decode_tps": 121.36727824396719,
+              "cached": 44
+            },
+            "ngram": {
+              "wall_ms": 1151.434416999109,
+              "ttft_ms": 17.39562497823499,
+              "decoded": 128,
+              "decode_tps": 113.03995344166917,
+              "cached": 44
+            },
+            "same_text": true
+          },
+          {
+            "pair": 2,
+            "ngram": {
+              "wall_ms": 1452.0609169849195,
+              "ttft_ms": 12.168791989097372,
+              "decoded": 128,
+              "decode_tps": 89.01629345890194,
+              "cached": 44
+            },
+            "baseline": {
+              "wall_ms": 1190.4964999994263,
+              "ttft_ms": 19.07999999821186,
+              "decoded": 128,
+              "decode_tps": 109.34526107889603,
+              "cached": 44
+            },
+            "same_text": true
+          },
+          {
+            "pair": 3,
+            "baseline": {
+              "wall_ms": 1117.287542001577,
+              "ttft_ms": 10.281666996888816,
+              "decoded": 128,
+              "decode_tps": 115.70663306353198,
+              "cached": 44
+            },
+            "ngram": {
+              "wall_ms": 1637.0267499878537,
+              "ttft_ms": 14.740374987013638,
+              "decoded": 128,
+              "decode_tps": 79.04694091426433,
+              "cached": 44
+            },
+            "same_text": true
+          },
+          {
+            "pair": 4,
+            "ngram": {
+              "wall_ms": 1240.2086250076536,
+              "ttft_ms": 37.112166988663375,
+              "decoded": 128,
+              "decode_tps": 106.50052584634636,
+              "cached": 44
+            },
+            "baseline": {
+              "wall_ms": 1415.454709000187,
+              "ttft_ms": 48.52404200937599,
+              "decoded": 128,
+              "decode_tps": 93.93550886993381,
+              "cached": 44
+            },
+            "same_text": true
+          },
+          {
+            "pair": 5,
+            "baseline": {
+              "wall_ms": 1130.8071250095963,
+              "ttft_ms": 11.969457991654053,
+              "decoded": 128,
+              "decode_tps": 114.78327930448506,
+              "cached": 44
+            },
+            "ngram": {
+              "wall_ms": 1190.6854579865467,
+              "ttft_ms": 20.15087497420609,
+              "decoded": 128,
+              "decode_tps": 109.65363159121127,
+              "cached": 44
+            },
+            "same_text": true
+          }
+        ]
+      }
+    }
+  }
+}

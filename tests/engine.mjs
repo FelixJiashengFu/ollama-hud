@@ -62,6 +62,25 @@ try {
 
   await page.goto(url.href);
   await page.selectOption('#lang-select','en');
+  await page.locator('#layers').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    window.layerLabels = [];
+    const write = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (this.canvas.id === 'layers') window.layerLabels.push(text);
+      return write.call(this, text, ...args);
+    };
+  });
+  // Keep the layer canvas in view while switching languages.
+  const changeLanguage = value => page.locator('#lang-select').evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event('change', {bubbles:true}));
+  }, value);
+  await changeLanguage('zh');
+  await page.waitForFunction(() => window.layerLabels.some(s => /层/.test(s)));
+  await changeLanguage('en');
+  await page.waitForFunction(() => window.layerLabels.some(s => /layer/i.test(s)));
   await page.selectOption('#layout-select','bench');
   await page.waitForSelector('#tf-warm:enabled');
   const model = await page.inputValue('#tf-model');

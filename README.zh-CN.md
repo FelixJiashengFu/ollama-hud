@@ -5,9 +5,35 @@
 [![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Ollama 座舱是用 Rust 编写的 Ollama 遥测面板。在网页或终端里查看一次请求处于模型加载、提示词预填充还是逐词元解码阶段。你可以比较解码速度与首词元延迟，在运行时提供数据的情况下检查显存与 KV 缓存的分配情况，也可以录制会话留待复盘。[Ollama](https://ollama.com/)
+Ollama 座舱是用 Rust 编写的本地 [Ollama](https://ollama.com/) 推理与监控工具。在网页或终端查看模型加载、预填充和解码，录制一次会话，再回放变慢的时刻，对照同一台机器上的运行结果。
 
-Rust 实时模式支持[模型预热与批量推理](#预热与批量推理)，可以直接比较原序与前缀分组的耗时和缓存命中量。
+**v0.4.0 新版** · [下载对应平台的压缩包](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.4.0) · [开启并行推理](#并行推理与投机解码) · [复用长提示词](#预热与批量推理) · [复现实测](PERF.md)
+
+## Apple M2 实机推理
+
+4 条独立请求共生成 **384 个 token**。从串行切换到 4 路并发后，整批耗时从 3.13 秒降到 1.11 秒，吞吐从 **122.5 提高到 347.3 tok/s**。单条请求发出后，首 token 等待时间的中位数从 10.7 毫秒升至 23.7 毫秒。即使固定种子，也只有 **5／20** 对答案逐字相同，因此默认仍为串行。
+
+![新版基准实验室实机截图，展示三档并发校准、整批吞吐、首 token 延迟和前后两批答案对比](docs/views/parallel-zh.png)
+
+*截图来自 v0.4.0 的一次实时运行。下表取自另外一组受控实验，报告多轮中位数。[在线演示](https://felixjiashengfu.github.io/ollama-hud/) 使用录制数据。*
+
+### 哪些任务能提速？
+
+测试环境为 Apple M2、16 GiB 统一内存、Metal、Ollama 0.40.25、`qwen2.5:0.5b` Q4_K_M，上下文为 2,048 个 token。每行均在同一台机器上配对测试 5 轮，合并重复任务一项为 3 轮。
+
+| 任务 | 对照设置 → 优化设置 | 耗时中位数 | 耗时变化 |
+| --- | --- | ---: | ---: |
+| 4 条独立请求，每条 96 个 token | 串行 → 4 路并发 | 3,135 → 1,106 毫秒 | **减少 64.7%** |
+| 共用背景材料的 9 个问题 | 输入顺序 → 前缀分组 | 3,205 → 1,675 毫秒 | **减少 47.7%** |
+| 去掉共同背景后的同一组问题 | 输入顺序 → 前缀分组 | 1,095 → 1,052 毫秒 | 减少 3.9%，波动范围重叠 |
+| 4 条请求，其中 2 条完全重复 | 全部生成 → 复用 2 条 | 3,182 → 1,611 毫秒 | 减少 49.4% |
+| 复述记录，前 128 个 token | 关闭 → 开启 N-gram 投机解码 | 1,148 → 244 毫秒 | **减少 78.7%** |
+| 修改一个数值，前 128 个 token | 关闭 → 开启 N-gram 投机解码 | 1,106 → 348 毫秒 | **减少 68.5%** |
+| 自由生成解释，前 128 个 token | 关闭 → 开启 N-gram 投机解码 | 1,131 → 1,240 毫秒 | **增加 9.7%** |
+
+共享背景的测试中，前缀分组前后 45 对答案全部相同。后三项单请求测试把温度设为 0，15 对输出全部相同。逐字相同只能说明结果一致，答案质量仍需另行评估。模型预热本身耗时约 542 毫秒，提前完成后，发送问题到首 token 的等待时间从 593 毫秒降至 65 毫秒。
+
+[测试方法与限制](PERF.md) · [前缀分组与预热原始数据](docs/benchmarks/m2-prefix.json) · [并发、去重与投机解码原始数据](docs/benchmarks/m2-parallel.json)
 
 ## 一段录制能告诉你什么
 
@@ -58,7 +84,7 @@ ollama run qwen3:4b
 
 ### 发布包构建目标
 
-源码方式可以独立使用。由版本标签触发的工作流会打包二进制文件、内置回放、双语 README、文档资源和对应平台的启动脚本。如果发布页已提供当前版本的压缩包，解压后在 macOS 或 Linux 上运行 `./ollama-hud --open`，在 Windows PowerShell 中运行 `.\ollama-hud.exe --open`。可使用发布页中的 `SHA256SUMS.txt` 校验下载文件。
+源码方式可以独立使用。由版本标签触发的工作流会打包二进制文件、内置回放、双语 README、文档资源、对应平台的启动脚本和三个 Python 复测脚本。实时推理还需要另行安装 Ollama 和模型。如果发布页已提供当前版本的压缩包，解压后在 macOS 或 Linux 上运行 `./ollama-hud --open`，在 Windows PowerShell 中运行 `.\ollama-hud.exe --open`。可使用发布页中的 `SHA256SUMS.txt` 校验下载文件。
 
 | 平台 | 构建目标 | 压缩包名称 |
 | --- | --- | --- |
@@ -119,6 +145,10 @@ ollama-hud launch --parallel 4 --speculative --open
 - **校准**。预热一次后发送 24 条合成短请求，对 1、2、4 路各测两轮，取较低的吞吐和较高的首 token 延迟中位数。达到最快档吞吐 90% 的档位中，推荐并发数最小的一档。提高服务端并行槽位数需要更多上下文内存，首 token 延迟也可能变长。请用自己的任务复测。[Ollama 并发说明](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests)
 - **同批去重**。填写非负整数种子后，可勾选共用答案或使用 `--merge-duplicates`。同一批内逐字节相同的输入只生成一次。复用行的 `reused_from` 指向原始序号（从 0 开始），生成计数为空，整批吞吐只统计实际生成的 token。希望同一问题得到多个独立回答时请保持关闭。
 - **局部改写**。在「试飞基准测试」中点「局部改写」。本机 Ollama 0.40.25 自带的 llama-server 支持 `LLAMA_ARG_SPEC_TYPE=ngram-simple`，通过原模型批量验证候选词元。其他后端可能忽略该设置。可在「层与缓存分配」查看日志确认的实现名和最近一次有报告的候选采纳数。无候选、日志不兼容或多个运行器无法区分时可能没有数据。自由写作可能变慢。[性能实测与限制](PERF.md#parallel-batches-and-drafts)
+
+<p align="center"><img src="docs/views/drafts-zh.png" width="490" alt="M2 实机运行时的 N-gram 候选采纳数、模型层和 Metal 缓存分配"></p>
+
+*这次复述任务中，运行器采纳了全部 113 个候选 token。图中的 100% 仅表示这一次的候选采纳率，不能用来衡量答案准确率。*
 
 在另一终端把 `OLLAMA_HOST` 设为启动时打印的 **Ollama 地址**，或用 `--ollama` 指定。客户端默认逐条发送，`--parallel` 支持 1 至 8 路，与服务端槽位数分开设置。
 

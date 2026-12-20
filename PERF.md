@@ -1,5 +1,9 @@
 # HUD performance notes
 
+[Prefix and preload trials](docs/benchmarks/m2-prefix.json) · [Parallel, merge, calibration and draft trials](docs/benchmarks/m2-parallel.json)
+
+These measurements were collected during development of v0.4.0. The JSON files contain timings, settings and match counts. The screenshots in both READMEs come from separate live sessions. The three Python scripts are included in the release archives under `tests/`. When using an extracted archive skip the Cargo build step and pass `--hud ./ollama-hud` on macOS or Linux or `--hud .\ollama-hud.exe` in PowerShell to `perf_parallel.py` and `perf_batch.py`.
+
 ## Parallel batches and drafts
 
 These measurements used the same M2 and model described below, with four Ollama runner slots and 2,048 context tokens per slot. All values are medians of warm trials. Timing covers the full process for CLI batches and the streaming HTTP request for single prompts. There was no cloud fallback.
