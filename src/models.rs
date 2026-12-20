@@ -132,6 +132,14 @@ pub struct LoadInfo {
     pub compute: BTreeMap<String, f64>,
     pub kv_caches: Vec<KvCacheInfo>,
     pub flash_attn: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speculative: Option<String>,
+    // These belong to the last task with a draft acceptance report, not the
+    // active task or a running total. Some tasks do not produce a report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_accepted: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_generated: Option<u64>,
     #[serde(rename = "mmprojMiB")]
     pub mmproj_mib: Option<f64>,
 }

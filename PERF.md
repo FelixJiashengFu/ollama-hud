@@ -1,8 +1,42 @@
 # HUD performance notes
 
+## Parallel batches and drafts
+
+These measurements used the same M2 and model described below, with four Ollama runner slots and 2,048 context tokens per slot. All values are medians of warm trials. Timing covers the full process for CLI batches and the streaming HTTP request for single prompts. There was no cloud fallback.
+
+| Workload | Baseline | Updated | What changed |
+| --- | ---: | ---: | --- |
+| 4 independent generations, 96 tokens each | 3,135 ms | 1,106 ms | 1 to 4 in-flight requests, 5 pairs |
+| Same batch, aggregate generated tokens/s | 122.5 | 347.3 | 384 actual tokens in both arms |
+| Same batch, median per-request TTFT | 10.7 ms | 23.7 ms | Dispatch to first content, excluding HUD queue |
+| 4 prompts with two exact repeats | 3,182 ms | 1,611 ms | 4 to 2 real generations, 1 in flight, 3 pairs |
+| Copy a record, first 128 tokens | 1,148 ms | 244 ms | N-gram drafts, 5 pairs |
+| Edit one value in a record, first 128 tokens | 1,106 ms | 348 ms | N-gram drafts, 5 pairs |
+| Free-form explanation, first 128 tokens | 1,131 ms | 1,240 ms | N-gram drafts, 5 pairs |
+
+### What to use
+
+- **Parallel requests** raised aggregate throughput 2.83× on four short-input, long-answer jobs. Compare output as well as time. Only 5 of 20 parallel answers matched the sequential version byte for byte with seed 42. Even a separate zero-temperature probe differed for 2 of 4 answers. The default stays at one in flight. A server with one slot may queue extra work instead of accelerating it. The scheduler bounds in-flight requests, preserves original indices and respects consumer backpressure. The CLI sorts output by index. HTTP results stream in completion order.
+- **Calibration** is a quick throughput probe. It uses one warmup and two passes in opposite order (1, 2, 4, 4, 2, 1), with four synthetic questions per pass at each width and a 32-token cap. On this machine the lower of each width’s two rates was 121, 147 and 319 tok/s. The recommendation was 4. The HUD picks the smallest width reaching 90% of the best conservative rate. Long shared inputs may benefit more from the original sequential prefix grouping.
+- **Merging** explicitly requests one answer for each identical input in the same batch. All 12 returned answers matched in the serial comparison. The merged workload generated half as many tokens and reused two answers. Only the original generations contribute to throughput, cache totals and TTFT. If any generation omits a required count, that total stays null. The output budget includes all copies.
+- **Speculative decoding** helped when long stretches of input survived in the answer. The negative control was about 9.7% slower. The same model produced matching text across 15 of 15 paired outputs in these tests. All three tasks used seed 42, temperature 0 and a 128-token cap, so these measurements do not establish full-document accuracy. N-gram drafting is experimental and off by default. Check the actual runner log for initialization and draft acceptance. The HUD reports the most recent task with a draft count, which may precede the current request.
+
+### Reproduce on your machine
+
+Use two separate invocations of `ollama-hud launch --parallel 4`, one with `--speculative`. The extra model instance uses memory. In the commands below replace the two example ports with the **Ollama** ports printed at launch. Confirm that the experimental backend actually initialized before interpreting results. Shut down one instance for unambiguous dashboard log attribution. These scripts use synthetic prompts and the Python standard library.
+
+```sh
+cargo build --locked --release
+python3 tests/perf_parallel.py --port 18435 > parallel.json
+python3 tests/perf_parallel.py --port 18435 --merge --parallel 1 --pairs 3 > merge.json
+python3 tests/perf_spec.py --baseline 18435 --spec 18436 > drafts.json
+```
+
+The parallel comparison above used `--baseline` pointing to the previous binary from `1834874`. Without it the same script runs the new CLI in serial mode as the control. Each arm warms up before timing, and the run order alternates. An optional duplicate is never looked up across requests. The UI compares the most recent successful batch in this tab only, with exact matching prompts and generation settings. Changing schedules, concurrency or merging is allowed. “Identical answers” compares the visible response string. Timing and exact equality are independent of answer quality.
+
 ## Batch inference
 
-Measured on an Apple M2 with 16 GiB unified memory, macOS 27.3, Ollama 0.40.25 (Metal, one parallel slot) and `qwen2.5:0.5b` Q4_K_M, digest prefix `a8b0c5157701`. The two policies use the same release binary. The baseline sends each prompt in input order. The other policy groups shared prefixes. Both generate all nine answers, then return them in input order. No responses are cached by the HUD.
+Measured on an Apple M2 with 16 GiB unified memory, macOS 27.3, Ollama 0.40.25 (Metal, one parallel slot) and `qwen2.5:0.5b` Q4_K_M, digest prefix `a8b0c5157701`. The two policies use the same release binary. The baseline sends each prompt in input order. The other policy groups shared prefixes. Both generate all nine answers and return them in input order. These runs use serial execution with merging off.
 
 | Median across five paired runs | Input order | Prefix order |
 | --- | ---: | ---: |

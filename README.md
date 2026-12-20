@@ -104,13 +104,36 @@ The screenshots show the same peak decode frame from the bundled file. [Open the
 
 ## Practical workflows
 
+### Parallel batches and speculative decoding
+
+Choose **one** of these launch commands for a session. The first enables four local model slots. The second also requests experimental N-gram drafts for edits that preserve long spans of the original.
+
+```sh
+ollama-hud launch --parallel 4 --open
+ollama-hud launch --parallel 4 --speculative --open
+```
+
+`launch` starts a separate Ollama on a free loopback port with local models. Use `--ollama-bin PATH` and `--models DIR` to point at an existing installation and its model store. This mode sets `OLLAMA_NO_CLOUD=1` and `OLLAMA_NOPRUNE=1` for the child process. It uses a temporary home, log and server-side flight store. Save reports before Ctrl+C. Your current Ollama and its settings stay in place. Running both can use additional memory. Use `serve` to attach to an existing server.
+
+- **Independent long answers**. In Bench Lab, expand Batch inference, choose Long answers, set the seed and run once at 1. Select **Calibrate parallelism**, then **Apply recommendation** and run the same batch. The page compares wall time and exact answer matches. The previous successful inputs and answer text stay in tab memory for comparison. Even a fixed seed can produce different answers in parallel.
+- **Calibration** uses one warmup and 24 synthetic requests. It tests 1, 2 and 4 concurrent requests twice, choosing the smallest width within 10% of the best conservative throughput. The profile shows the lower throughput and higher median first-token time from the two rounds. Check your own workload before choosing. A higher server slot count increases context memory and first-token latency can rise. [Ollama concurrency](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests)
+- **Exact repeats**. Opt into `--merge-duplicates` with a nonnegative seed to generate a single answer per byte-identical prompt within one batch. Copied rows report a zero-based `reused_from` and null generation counters. The throughput calculation only counts real generations. Leave it off to sample distinct answers.
+- **Local edits**. Try **Local edit** in Test Flight. On tested Ollama 0.40.25, the bundled llama-server reads `LLAMA_ARG_SPEC_TYPE=ngram-simple` and verifies drafts using the same model. This is backend-specific. Check **Layer & cache allocation** for a confirmed implementation name and the most recent task reporting draft acceptance. Missing counters can mean no draft, incompatible logs or ambiguous runner attribution. Ordinary free-form output can slow down. [Measured trade-offs](PERF.md#parallel-batches-and-drafts)
+
+For the CLI, set `OLLAMA_HOST` to the **Ollama** address printed by `launch`, or pass it via `--ollama`. The client defaults to one request at a time. `--parallel` accepts 1–8, independently of the server slot count.
+
+```sh
+ollama-hud tune --model qwen2.5:0.5b --ctx 2048 --think off > calibration.json
+ollama-hud batch --model qwen2.5:0.5b --input prompts.json --ctx 2048 --parallel 4 --seed 42 > parallel.json
+```
+
 ### Preload and batch inference
 
 In **Bench Lab → Test Flight**, select a model and context, clear **Cold start** and click **Preload · 10 min** to load the model while you prepare a prompt. Loading costs time and memory. Subsequent requests or memory pressure can change the requested idle period. [Ollama model residency](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately)
 
-For **multiple questions about the same documents**, expand **Batch inference · Prefix reuse** and click **Load example**. Alternatively, separate 1–64 independent prompts with `---` on a line by itself. Place the document before the question and allow enough context for each full prompt and answer. Ollama generates every answer. The HUD displays them in input order and can save the results as JSON, including any thinking text.
+For **multiple questions about the same documents**, expand **Batch inference** and click **Shared text**. Alternatively, separate 1–64 independent prompts with `---` on a line by itself. Place the document before the question and allow enough context for each full prompt and answer. By default, Ollama generates every answer. The HUD displays them in input order and can save the results as JSON, including any thinking text.
 
-The Rust scheduler compares the sum of shared prefix lengths for adjacent prompts in input and lexical order. It switches to lexical order when that increases the sum by at least 128 bytes. It sends one request at a time. Actual cache hits depend on Ollama. Long prompts with short answers have the most to gain. If the runner already holds all documents, the difference may be small. This only affects batches submitted here. Other clients, model files and `bench` keep their existing behavior.
+The Rust scheduler compares the sum of shared prefix lengths for adjacent prompts in input and lexical order. It switches to lexical order when that increases the sum by at least 128 bytes. By default it sends one request at a time. Actual cache hits depend on Ollama. Long prompts with short answers have the most to gain. If the runner already holds all documents, the difference may be small. This only affects batches submitted here. Other clients, model files and `bench` keep their existing behavior.
 
 The CLI takes a UTF-8 JSON array of strings. The first command below only creates sample data.
 
@@ -230,7 +253,8 @@ Use the address printed on startup. These routes are served by the Rust engine. 
 | Method | Route | Data or action |
 | --- | --- | --- |
 | GET | `/api/health` | Engine version, platform, uptime, recording state and Ollama reachability. |
-| POST | `/api/batch` | Live Rust HUD only. Send `{"model":"qwen2.5:0.5b","prompts":["one","two"],"max_tokens":128}` with optional `order`, `ctx`, `seed`, `think`. NDJSON returns one completed result per line with its zero-based `index`, then `done:true` or `error`. Limits are 8 MiB of input and 16 MiB of generated text per batch. Concurrent batches get 429. Disconnect to cancel remaining work. |
+| POST | `/api/batch/tune` | Live Rust HUD. Send `model`, optionally `ctx` and `think`. Six NDJSON measurements precede a summary with `profiles` and `recommended`. Calibration and batch generation share a single permit. |
+| POST | `/api/batch` | Live Rust HUD only. Send `{"model":"qwen2.5:0.5b","prompts":["one","two"],"max_tokens":128}` with optional `order`, `ctx`, `seed`, `think`, `parallel`, `merge_duplicates`. NDJSON returns one completed result per line with its zero-based `index`, then `done:true` or `error`. Limits are 8 MiB of input and 16 MiB of generated text per batch. Concurrent batches get 429. Disconnect to cancel remaining work. |
 | GET | `/api/snapshot` | Current telemetry as JSON. |
 | GET | `/api/stream` | Initial snapshot followed by live server-sent events. Live interval defaults to 250 ms. Replay suppresses repeated frames and reports control changes. |
 | GET | `/api/replay` | Replay trace of `[offsetMs, decodeTokPerSec]` pairs. The current clock is in `engine.playback` on snapshots. |

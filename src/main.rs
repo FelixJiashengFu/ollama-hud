@@ -1,3 +1,5 @@
+mod launch;
+
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -34,10 +36,12 @@ async fn main() -> Result<()> {
     }
     match cli.command {
         Some(Command::Serve(args)) => run_serve(args).await,
+        Some(Command::Launch(args)) => launch::run(args).await,
         None => run_serve(cli.serve).await,
         Some(Command::Tui(args)) => run_tui(args).await,
         Some(Command::Bench(args)) => run_bench(args).await,
         Some(Command::Batch(args)) => run_batch(args).await,
+        Some(Command::Tune(args)) => ollama_hud::tune::run_tune(args).await,
         Some(Command::ReplayInfo { path }) => {
             let summary = summarize_recording(&path)?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -204,9 +208,11 @@ async fn shutdown_signal() -> std::io::Result<()> {
     {
         use tokio::signal::unix::{SignalKind, signal};
         let mut terminate = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
         tokio::select! {
             result = tokio::signal::ctrl_c() => result,
             _ = terminate.recv() => Ok(()),
+            _ = hangup.recv() => Ok(()),
         }
     }
     #[cfg(not(unix))]

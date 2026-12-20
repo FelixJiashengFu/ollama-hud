@@ -23,7 +23,7 @@ try {
     const fetch = window.fetch;
     window.fetch = async (...args) => {
       const res = await fetch(...args);
-      if (new URL(res.url).pathname !== '/api/batch') return res;
+      if (!['/api/batch', '/api/batch/tune'].includes(new URL(res.url).pathname)) return res;
       const bytes = new Uint8Array(await res.arrayBuffer());
       return new Response(new ReadableStream({
         start(controller) {
@@ -102,6 +102,49 @@ try {
   assert.deepEqual(saved.results.map(row => row.response), answers);
   assert.equal(saved.summary.reordered, true);
 
+  assert(await page.isDisabled('#batch-merge'));
+  await page.fill('#batch-seed','0');
+  await page.fill('#batch-prompts', [prompts[0],prompts[1],prompts[0]].join('\n---\n'));
+  const duplicates = [rows[0], rows[1], {...rows[0], index:2}].map(row => ({...row,queue_ms:0}));
+  const base = {done:true, elapsed_ms:600, reordered:false, parallel:1, generated:3,
+    reused:0, decoded:6, throughput_tps:10, ttft_p50_ms:3, ttft_p95_ms:4, cached_tokens:null};
+  const serial = await run('#batch-run','/api/batch',[...duplicates,base]);
+  assert(!serial.merge_duplicates);
+  assert.equal(serial.seed,0);
+  assert(!(await page.isVisible('#batch-comparison')));
+  await page.check('#batch-merge');
+  await page.selectOption('#batch-parallel','2');
+  const parallel = await run('#batch-run','/api/batch',[
+    duplicates[0], {...duplicates[2], reused_from:0, prompt_tokens:null, decoded:null, ttft_ms:null}, duplicates[1],
+    {...base, elapsed_ms:200, parallel:2, generated:2, reused:1, decoded:4, throughput_tps:20},
+  ]);
+  assert.deepEqual(parallel, {...serial, parallel:2, merge_duplicates:true});
+  assert.match(await list.nth(2).innerText(), /Reused #1/i);
+  assert.match(await page.innerText('#batch-metrics'), /20(?:\.0+)?\s*tok\/s/i);
+  assert.match(await page.innerText('#batch-comparison'), /Identical answers 3\s*\/\s*3/i);
+  await page.fill('#batch-seed','');
+  assert(await page.isDisabled('#batch-merge'));
+  assert(!(await page.isChecked('#batch-merge')));
+
+  const tune = (reply, cancel) => run('#batch-tune','/api/batch/tune',reply,cancel);
+  await tune(null,'#batch-abort');
+  assert.match(await page.innerText('#batch-status'), /aborted/i);
+  await tune([{error:'mock calibration failure'}]);
+  assert.match(await page.innerText('#batch-status'), /calibration failed/i);
+  assert(await page.isDisabled('#batch-tune-apply'));
+  const profiles = [1,2,4].map(parallel => ({parallel,throughput_tps:10*parallel,ttft_p50_ms:5*parallel}));
+  const trials = [1,2].flatMap(round => profiles.map(p => ({...p,round,decoded:10*p.parallel,elapsed_ms:1000})));
+  const tuning = await tune([...trials,{done:true,recommended:4,elapsed_ms:6000,profiles}]);
+  assert.deepEqual(tuning,{model,ctx:2048,think:false});
+  assert.match(await page.innerText('#batch-status'), /recommended/i);
+  assert.equal(await page.locator('#batch-profiles [data-parallel]').count(),3);
+  assert.equal(await page.inputValue('#batch-parallel'),'2');
+  await page.click('#batch-tune-apply');
+  assert.equal(await page.inputValue('#batch-parallel'),'4');
+  await page.selectOption('#tf-ctx','4096');
+  assert(await page.isDisabled('#batch-tune-apply'));
+  assert(await page.isHidden('#batch-profiles'));
+
   for (const layout of ['bench', 'compact', 'operations', 'cockpit']) {
     await page.selectOption('#layout-select',layout);
     for (const width of [960, 390, 320]) {
@@ -118,7 +161,7 @@ try {
   await run('#batch-run','/api/batch',null,'#batch-abort');
   assert.match(await page.innerText('#batch-status'), /abort|cancel|stop/i);
   assert.deepEqual(errors, []);
-  console.log('Warmup and batch UI OK (mock inference)');
+  console.log('Warmup, batch and calibration UI OK (mock inference)');
 } finally {
   await browser.close();
 }

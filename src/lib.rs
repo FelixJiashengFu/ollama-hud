@@ -14,3 +14,4 @@ pub mod state;
 pub mod storage;
 pub mod telemetry;
 pub mod tui;
+pub mod tune;

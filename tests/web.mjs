@@ -95,6 +95,9 @@ async function checkPlayback(url) {
 
 async function checkStream() {
   const page = await openPage();
+  const placement = await page.evaluate(() =>
+    ['MTL0_Mapped', 'MTL0', 'Metal', 'CPU_Mapped', 'CPU', 'CUDA0'].map(isGpuDev));
+  assert.deepEqual(placement, [true, true, true, false, false, true]);
   const result = await page.evaluate(async () => {
     const first = JSON.stringify({thinking:'思考', response:'<b>hello</b>'});
     const token = JSON.stringify({response:'你好'});

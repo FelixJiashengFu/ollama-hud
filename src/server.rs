@@ -32,6 +32,7 @@ use crate::metrics::render_prometheus;
 use crate::models::{FlightRecord, HistoryPoint, Snapshot};
 use crate::playback::{PlaybackCommand, PlaybackStatus};
 use crate::state::AppState;
+use crate::tune::{Calibration, TuneRequest};
 
 #[derive(Debug, Deserialize)]
 struct KeyQuery {
@@ -51,6 +52,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/batch",
             post(run_batch).layer(DefaultBodyLimit::max(MAX_INPUT_BYTES)),
+        )
+        .route(
+            "/api/batch/tune",
+            post(run_tune).layer(DefaultBodyLimit::max(16 * 1024)),
         )
         .route("/api/lan", get(get_lan))
         .route(
@@ -222,6 +227,7 @@ async fn get_health(State(state): State<Arc<AppState>>) -> Json<Value> {
         "ok": true,
         "engine": "rust",
         "batch": !state.replay_mode,
+        "batchParallel": !state.replay_mode,
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -389,10 +395,52 @@ async fn get_metrics(State(state): State<Arc<AppState>>) -> Response {
         .into_response()
 }
 
+enum Work {
+    Generate(Box<Batch>),
+    Tune(Calibration),
+}
+
+impl Work {
+    async fn event(&mut self, state: &AppState) -> anyhow::Result<(String, bool)> {
+        let http = &state.http;
+        let url = &state.ollama_url;
+        Ok(match self {
+            Self::Generate(batch) => match batch.next(http, url).await? {
+                Some(item) => (serde_json::to_string(&item)?, false),
+                None => (serde_json::to_string(&batch.summary())?, true),
+            },
+            Self::Tune(tune) => match tune.next(http, url).await? {
+                Some(trial) => (serde_json::to_string(trial)?, false),
+                None => (tune.report().to_string(), true),
+            },
+        })
+    }
+}
+
+async fn run_tune(
+    State(state): State<Arc<AppState>>,
+    shutdown: Option<Extension<watch::Receiver<bool>>>,
+    Json(request): Json<TuneRequest>,
+) -> Response {
+    stream_work(state, shutdown, || {
+        Calibration::new(request).map(Work::Tune)
+    })
+}
+
 async fn run_batch(
     State(state): State<Arc<AppState>>,
     shutdown: Option<Extension<watch::Receiver<bool>>>,
     Json(request): Json<BatchRequest>,
+) -> Response {
+    stream_work(state, shutdown, || {
+        Batch::new(request).map(Box::new).map(Work::Generate)
+    })
+}
+
+fn stream_work(
+    state: Arc<AppState>,
+    shutdown: Option<Extension<watch::Receiver<bool>>>,
+    build: impl FnOnce() -> Result<Work>,
 ) -> Response {
     let error = |code, message: &str| (code, Json(json!({"error": message}))).into_response();
     if state.replay_mode {
@@ -404,29 +452,22 @@ async fn run_batch(
     let Ok(slot) = state.batch_slots.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "Another batch is running");
     };
-    let batch = match Batch::new(request) {
-        Ok(batch) => batch,
+    let work = match build() {
+        Ok(work) => work,
         Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
     };
-
-    // Poll one upstream generation per item. Dropping the body drops the
-    // in-flight request, the remainder of the queue and the semaphore permit.
-    let events = futures_util::stream::unfold(Some((batch, state, slot)), |cursor| async move {
-        let (mut batch, state, slot) = cursor?;
-        let (line, next) = match batch.next(&state.http, &state.ollama_url).await {
-            Ok(Some(item)) => (serde_json::to_string(&item), Some((batch, state, slot))),
-            Ok(None) => (serde_json::to_string(&batch.summary()), None),
-            Err(e) => (
-                serde_json::to_string(&json!({"error":format!("{e:#}")})),
-                None,
-            ),
-        };
+    // Both endpoints hold a single permit. Dropping the response cancels
+    // every in-flight generation as well as any outstanding calibration.
+    let events = futures_util::stream::unfold(Some((work, state, slot)), |cursor| async move {
+        let (mut work, state, slot) = cursor?;
+        let (mut line, done) = work
+            .event(&state)
+            .await
+            .unwrap_or_else(|e| (json!({"error":format!("{e:#}")}).to_string(), true));
+        line.push('\n');
         Some((
-            line.map(|mut s| {
-                s.push('\n');
-                s
-            }),
-            next,
+            Ok::<_, Infallible>(line),
+            (!done).then_some((work, state, slot)),
         ))
     });
     (

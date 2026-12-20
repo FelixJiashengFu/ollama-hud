@@ -293,6 +293,19 @@ canvas.dials { height: 99px; }
 #batch p, #batch-status, #batch-results { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #batch-prompts { display: block; height: 128px; }
 #batch-seed[type=number] { width: 15ch; }
+#batch-tuning { padding: 9px; background: var(--input); border: 1px solid var(--line); border-radius: 5px; }
+#batch-tuning p { margin: 5px 0 0; }
+#batch-profiles, #batch-metrics { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 114px), 1fr)); }
+#batch-profiles { margin-top: 8px; }
+#batch-profiles > div, #batch-metrics > div {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px;
+  color: var(--muted); font-size: 11px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+#batch-profiles b, #batch-metrics b { display: block; color: var(--text); font: 600 13px/1.6 var(--mono); }
+#batch-profiles .recommended { border-color: var(--hud); }
+#batch-profiles .recommended b, #batch-metrics > div:first-child b { color: var(--hud); }
+#batch-comparison { border-inline-start: 2px solid var(--cyan); padding-inline-start: 8px; }
+#batch-comparison b { display: block; color: var(--text); }
 #batch-status { color: var(--hud); font-variant-numeric: tabular-nums; }
 #batch-status.bad { color: var(--red); }
 #batch-results li { padding: 6px 2px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
@@ -659,6 +672,7 @@ dialog::backdrop { background: #03090dc0; }
         <button class="btn" data-preset="sprint" data-title="sprintTip" title="Answer a question in one sentence." data-text="sprint">Sprint</button>
         <button class="btn" data-preset="cruise" data-title="cruiseTip" title="Generate a medium-length response to measure throughput." data-text="cruise">Cruise</button>
         <button class="btn" data-preset="prefill" data-title="prefillTip" title="Process a longer prompt to exercise prefill." data-text="prefill">Long input</button>
+        <button class="btn" data-preset="edit" data-title="editTip" data-text="edit">Local edit</button>
         <button class="btn" data-preset="code" data-title="codeTip" title="Generate a small Python function with tests." data-text="code">Code</button>
       </div>
       <textarea id="tf-prompt" spellcheck="false" data-label="benchmarkPrompt"></textarea>
@@ -698,15 +712,32 @@ dialog::backdrop { background: #03090dc0; }
           <label data-title="batchSeedTip"><span data-text="batchSeed">Seed</span>
             <input id="batch-seed" type="number" min="0" max="2147483647" step="1" data-placeholder="default">
           </label>
+          <label id="batch-width" hidden><span data-text="parallel">Parallel requests</span>
+            <select id="batch-parallel"><option>1</option><option>2</option><option>3</option><option>4</option><option>6</option><option>8</option></select>
+          </label>
+          <button class="btn" id="batch-long" hidden data-text="batchLong">Long answers</button>
           <button class="btn" id="batch-example" data-text="batchExample">Load example</button>
         </div>
         <textarea id="batch-prompts" spellcheck="false" autocomplete="off" data-label="batchPrompts" data-placeholder="batchPlaceholder" aria-describedby="batch-help"></textarea>
+        <div id="batch-tuning" hidden>
+          <div class="tf-row">
+            <button class="btn" id="batch-tune" disabled data-text="tune" aria-describedby="batch-tune-help">Calibrate parallelism</button>
+            <button class="btn" id="batch-tune-apply" disabled data-text="applyTune">Apply recommendation</button>
+          </div>
+          <p id="batch-tune-help" data-text="tuneHelp"></p>
+          <div id="batch-profiles" hidden></div>
+        </div>
+        <div class="tf-row" id="batch-reuse" hidden>
+          <label><input type="checkbox" id="batch-merge" disabled> <span data-text="mergeDuplicates"></span></label>
+        </div>
         <div class="tf-row">
           <button class="btn go" id="batch-run" disabled data-text="batchRun">Run batch ▶</button>
           <button class="btn abort" id="batch-abort" disabled data-text="abort">Abort ■</button>
           <button class="btn" id="batch-download" disabled data-text="batchDownload">Save results · JSON</button>
         </div>
         <div id="batch-status" role="status"></div>
+        <div id="batch-metrics" hidden></div>
+        <p id="batch-comparison" hidden></p>
         <ol id="batch-results" hidden tabindex="0" data-label="batchResults"></ol>
       </details>
       <section id="compare" hidden>
@@ -841,13 +872,22 @@ const STRINGS = {
   warm: ["Preload · 10 min", "预热 · 10 分钟"],
   warmTip: ["Load the selected model and context without sending a prompt. Turn off cold start first.", "按所选上下文加载模型，不发送提示词。请先取消冷启动。"],
   batchTitle: ["Batch inference · Prefix reuse", "批量推理 · 前缀复用"],
-  batchHelp: ["Separate up to 64 prompts with --- on its own line. Grouping prompts with the same opening can reuse cached input. Uses the settings above without a cold start. Results stay in input order.", "用单独一行 --- 分隔提示词，最多 64 条。把开头相同的请求排在一起，有机会复用输入缓存。沿用上方设置，跳过冷启动。结果按输入顺序显示。"],
+  batchParallelTitle: ["Batch inference · Parallelism & prefix reuse", "批量推理 · 并发与前缀复用"],
+  batchHelp: ["Separate up to 64 prompts with --- on its own line. Use shared prefixes to encourage cache reuse. Settings above apply except cold start. Answers stay in input order.", "最多 64 条，用单独一行 --- 分隔。共同资料放在开头，便于复用缓存。沿用上方设置，跳过冷启动。答案按输入顺序显示。"],
   batchOrder: ["Schedule", "调度方式"],
   batchPrefix: ["Group by prefix", "按前缀分组"],
   batchInput: ["Input order", "按输入顺序"],
   batchSeed: ["Seed", "种子"],
   batchSeedTip: ["Use the same seed for both schedules to reduce sampling variation.", "对比两种调度方式时使用相同的整数种子，可减少采样差异。"],
-  batchExample: ["Load example", "填入示例"],
+  parallel: ["Parallel requests", "并发数"],
+  tune: ["Calibrate parallelism", "校准并发数"],
+  applyTune: ["Apply recommendation", "应用推荐值"],
+  tuneHelp: ["Tests this model with 1 warmup and 24 short synthetic requests. Your prompts stay out of the test. Parallel execution needs Ollama support and more memory.", "实测当前模型吞吐量，预热 1 次，发送 24 条合成短请求。不会发送你的提示词。并行执行需要 Ollama 服务支持，会增加内存占用。"],
+  mergeDuplicates: ["Reuse one answer for identical prompts in this batch (requires a seed)", "同批完全相同的提示词只生成一次，共用答案（需填种子）"],
+  edit: ["Local edit", "局部改写"],
+  editTip: ["Edit a short record while preserving its other lines. Useful for testing N-gram drafts.", "对记录做一处修改，保留其余行，适合测试 N-gram 投机解码。"],
+  batchLong: ["Long answers", "长回答示例"],
+  batchExample: ["Shared text", "共享长文示例"],
   batchPrompts: ["Batch prompts", "批量提示词"],
   batchPlaceholder: ["Document A and question 1\n---\nDocument B and question 1\n---\nDocument A and question 2", "文档 A 和问题 1\n---\n文档 B 和问题 1\n---\n文档 A 和问题 2"],
   batchRun: ["Run batch ▶", "批量运行 ▶"],
@@ -1039,7 +1079,7 @@ function fTime(t) {
 const parseTime = (s) => s ? Date.parse(String(s).replace(/(\.\d{3})\d+/, '$1')) : NaN;
 const lvlOf = (v, amber, red) => v == null ? 0 : v >= red ? 2 : v >= amber ? 1 : 0;
 const normPath = (p) => (p || '').toLowerCase().replace(/\//g, '\\');
-const isGpuDev = (dev) => /^(CUDA\d|ROCm\d|Vulkan\d|Metal|SYCL\d)/i.test(dev);
+const isGpuDev = (dev) => /^(CUDA\d|ROCm\d|Vulkan\d|Metal|MTL\d|SYCL\d)/i.test(dev);
 const capabilityLabels = () => ({ completion: tr("Text completion", "文本补全"), vision: tr("Vision", "视觉"), audio: tr("Audio", "音频"), tools: tr("Tool calling", "工具调用"), thinking: tr("Thinking", "思考"), embedding: tr("Embeddings", "嵌入向量"), insert: tr("Insert", "插入") });
 
 // ---------------------------------------------------------------- state
@@ -1071,7 +1111,7 @@ function saveFlights() {
 // With the local server: live SSE. Without it (GitHub Pages / Hugging Face Space): replay demo/demo.json.
 const REPO = 'https://github.com/FelixJiashengFu/ollama-hud';
 let MODE = 'initial', streamLost = false, demoMissing = false;
-let liveReady = false, useServerFlights = false, batchAvailable = false;
+let liveReady = false, useServerFlights = false, batchAvailable = false, parallelAvailable = false;
 
 async function fetchJson(url, options) {
   const response = await fetch(url, options);
@@ -1089,6 +1129,7 @@ async function boot() {
     hist = history.value;
     MODE = health.status === 'fulfilled' && health.value?.replay ? 'replay' : 'live';
     batchAvailable = health.status === 'fulfilled' && health.value?.batch === true;
+    parallelAvailable = batchAvailable && health.value?.batchParallel === true;
     renderMode();
     startLive();
   } else {
@@ -1156,6 +1197,8 @@ function renderMode() {
   document.body.dataset.mode = MODE;
   for (const el of document.querySelectorAll('.tf-row, #tf-prompt, #tf-out')) el.hidden = readonly;
   $('#batch').hidden = readonly || !batchAvailable;
+  $('#batch > summary').textContent = label(parallelAvailable ? 'batchParallelTitle' : 'batchTitle');
+  for (const id of ['batch-width', 'batch-tuning', 'batch-reuse', 'batch-long']) $('#' + id).hidden = readonly || !parallelAvailable;
   $('#log-clear').hidden = readonly;
   $('#demo-note').hidden = !readonly || MODE === 'initial';
   $('#demo-note').innerHTML = MODE === 'demo'
@@ -1868,12 +1911,17 @@ function updateSms(d) {
   const wPct = wG + wC ? wG / (wG + wC) : null;
   const kvType = L.kvCaches?.[0] ? `${L.kvCaches?.[0].typeK}/${L.kvCaches?.[0].typeV}` : '—';
   $('#sms-sub').textContent = L.startedAt ? tr("Loaded at {0}", "{0} 载入", fTime(L.startedAt)) : '';
-  const key = [L.port, L.layersGpu, wG, kG, L.loadSeconds, d.ctxUsed, d.rproc?.gpuDed].join('|');
+  const key = [L.port, L.layersGpu, wG, kG, L.loadSeconds, d.ctxUsed, d.rproc?.gpuDed, L.speculative, L.draftAccepted, L.draftGenerated, L.backends?.join(), L.device].join('|');
   if (key === smsKey) return;
   smsKey = key;
   const fill = (c) => c.cells && d.ctxUsed != null ? clamp(d.ctxUsed / c.cells, 0, 1) : null;
   const fillText = (c, digits) => fill(c) == null ? '—' : (fill(c) * 100).toFixed(digits);
   el.innerHTML = rowsHtml([
+    L.speculative && { k: tr("Speculative decoding", "投机解码"), v: esc(L.speculative),
+      title: tr("Confirmed by the runner startup log.", "已从运行器启动日志确认。") },
+    L.draftGenerated > 0 && Number.isFinite(L.draftAccepted) && { k: tr("Last reported drafts", "最近一次候选采纳"),
+      v: tr("{0} / {1} · {2}%", "{0} / {1} · {2}%", fNum(L.draftAccepted), fNum(L.draftGenerated), (100 * L.draftAccepted / L.draftGenerated).toFixed(1)),
+      bar: L.draftAccepted / L.draftGenerated, title: tr("Accepted / proposed tokens from the last task that reported drafts. Other tasks may have run since.", "取最近一条报告中的已采纳和提出的候选 token 数，后续任务可能没有报告。") },
     { k: tr("Model layers", "模型层"), v: L.layersTotal ? `<span class="g">GPU ${L.layersGpu}</span> · <span class="c">CPU ${L.layersTotal - L.layersGpu}</span> / ${L.layersTotal}` : '—',
       split: layerPct != null ? [layerPct, 1 - layerPct] : null, title: tr("Includes the output layer. With partial llama.cpp offload, the later layers are placed on the GPU first.", "含输出层。llama.cpp 从后往前把层放进显存，前面的层留在 CPU") },
     { k: tr("Model weights", "模型权重"), v: `<span class="g">GPU ${fM(wG)}</span> · <span class="c">CPU ${fM(wC)}</span>`, split: wPct != null ? [wPct, 1 - wPct] : null,
@@ -1889,7 +1937,7 @@ function updateSms(d) {
       title: tr("Layer count, weight buffers, and Ollama's reported memory ratio use different denominators.", "模型层数、权重缓冲区大小和 Ollama 报告的显存比例采用不同的计算基准。") },
     d.rproc?.gpuDed != null && { k: tr("Process GPU memory", "进程显存"), v: tr("Dedicated {0} · Shared {1}", "专用 {0} · 共享 {1}", fBytes(d.rproc.gpuDed), fBytes(d.rproc.gpuShared)) },
     { k: tr("Inference threads", "推理线程"), v: L.threads ? tr("{0} / {1} logical cores", "{0} / {1} 逻辑核", L.threads, L.threadsMax) : '—', title: L.threads ? tr("Generation {0} threads · Batch {1} threads", "生成 {0} 线程，批处理 {1} 线程", L.threads, L.threadsBatch) : '' },
-    { k: tr("Compute backend", "计算后端"), v: esc((L.backends ?? []).join(' + ') || '—') },
+    { k: tr("Compute backend", "计算后端"), v: esc((L.backends ?? []).join(' + ') || (L.device?.endsWith(' (Metal)') && wG > 0 ? 'Metal' : '—')) },
     { k: 'Flash Attention', v: L.flashAttn === 'enabled' ? tr("Enabled", "已启用") : L.flashAttn === 'auto' ? tr("Auto", "自动") : esc(L.flashAttn ?? '—') },
     L.device && { k: tr("Device", "计算设备"), v: esc(lang === 'en' ? L.device.replace(/算力 (?=\d)/g, 'compute capability ') : L.device.replace(/compute capability (?=\d)/gi, '算力 ')) },
     { k: tr("Load time", "加载耗时"), v: L.loadSeconds != null ? fSec(L.loadSeconds) : tr("Loading…", "加载中…"), lvl: L.loadSeconds > 30 ? 1 : 0, title: tr("Time from runner startup to model readiness, including warmup.", "从启动推理进程到模型就绪（含预热）") },
@@ -2723,6 +2771,12 @@ function frame(now) {
 
 // ---------------------------------------------------------------- test flight
 const PRESETS = {
+  edit: {
+    prompt: () => tr("Rewrite the record below. Change ONLY the first occurrence of '3' to '5'. Return the full record.",
+      "请完整输出以下记录，仅把第一次出现的数字 3 改为 5，保留其他文字和格式。") + '\n\n' +
+      Array.from({ length: 8 }, (_, i) => `Row ${i + 1}: current value = ${3 * (i + 1)}, verification complete. Store the value for comparison.`).join('\n'),
+    max: 256,
+  },
   sprint: { prompt: () => tr('Explain quantum entanglement in one sentence.', '用一句话解释什么是量子纠缠。'), max: 128 },
   cruise: { prompt: () => tr('Explain how a jet engine works step by step in about 300 words.', '请分步骤解释喷气式发动机的工作原理，约 300 字。'), max: 512 },
   code: { prompt: () => tr('Write a Python function that checks whether a string is a palindrome, ignoring case and punctuation. Include a docstring and three pytest tests.', '写一个 Python 函数，判断字符串是否为回文（忽略大小写和标点），附带文档字符串和三个 pytest 测试。'), max: 400 },
@@ -2768,6 +2822,7 @@ function renderModelPlaceholder() {
 
 // Keep preloads, batches and manual unloads out of single-flight statistics.
 let warmCtrl = null, batchCtrl = null, unloading = false;
+let calibration = null;
 function renderModelControls() {
   const connected = MODE === 'live' && !streamLost && !!D?.link.ok;
   const busy = flight.active || !!warmCtrl || !!batchCtrl || unloading;
@@ -2780,9 +2835,19 @@ function renderModelControls() {
   $('#batch-run').disabled = !batchAvailable || !ready;
   $('#batch-abort').disabled = !batchCtrl;
   $('#batch-seed').disabled = !!batchCtrl;
-  $('#batch-example').disabled = $('#batch-order').disabled = $('#batch-prompts').readOnly = !!batchCtrl;
+  $('#batch-long').disabled = $('#batch-example').disabled = $('#batch-order').disabled = $('#batch-prompts').readOnly = !!batchCtrl;
+  $('#batch-tune').disabled = !parallelAvailable || !ready;
+  $('#batch-tune-apply').disabled = !ready || !calibration?.recommended;
+  $('#batch-parallel').disabled = !!batchCtrl;
+  $('#batch-merge').disabled = !!batchCtrl || !$('#batch-seed').value || !$('#batch-seed').validity.valid;
+  for (const id of ['tf-model', 'tf-ctx', 'tf-think']) $('#' + id).disabled = !!batchCtrl;
 }
 $('#tf-cold').onchange = renderModelControls;
+$('#batch-seed').oninput = () => {
+  renderModelControls();
+  if ($('#batch-merge').disabled) $('#batch-merge').checked = false;
+};
+for (const id of ['tf-model', 'tf-ctx', 'tf-think']) $('#' + id).onchange = resetCalibration;
 
 async function loadModelList() {
   if (MODE !== 'live' || modelsLoading) return;
@@ -2796,6 +2861,7 @@ async function loadModelList() {
     const el = $('#tf-model');
     const selected = names.includes(el.value) ? el.value : names.includes(D?.model?.name) ? D.model.name : names[0];
     el.replaceChildren(...names.map((name) => new Option(name, name, false, name === selected)));
+    if (calibration && calibration.model !== el.value) resetCalibration();
     modelsLoaded = true;
     modelsAvailable = names.length > 0;
   } catch (error) {
@@ -3035,6 +3101,12 @@ $('#tf-go').onclick = async () => {
 $('#tf-abort').onclick = () => (flight.ctrl ?? warmCtrl)?.abort();
 
 // ---------------------------------------------------------------- independent prompts, shared prefix scheduling
+$('#batch-long').onclick = () => {
+  $('#batch-prompts').value = Array.from({ length: 4 }, (_, i) =>
+    tr('Lesson {0}. Explain how plants turn sunlight into energy, step by step, in 200 words.',
+      '第 {0} 课。请用 300 字逐步解释植物如何利用太阳光合成有机物。', i + 1)
+  ).join('\n---\n');
+};
 $('#batch-example').onclick = () => {
   function report(name, count, offset) {
     const rows = Array.from({ length: count }, (_, i) => {
@@ -3056,14 +3128,112 @@ $('#batch-example').onclick = () => {
     [reference, station, q].join('\n\n'))).join('\n---\n');
 };
 
-let batchReport = null, batchStatus = () => '';
+const batchTime = ms => !Number.isFinite(ms) ? '—' : ms < 1000 ? Math.round(ms) + ' ms' : fSec(ms / 1000);
+const batchRate = rate => Number.isFinite(rate) ? fTps(rate) + ' tok/s' : '—';
+function batchCell(title, value, note = '') {
+  const cell = document.createElement('div'), number = document.createElement('b');
+  number.textContent = value;
+  cell.append(title, number, note);
+  return cell;
+}
+
+function batchModel() {
+  const body = { model: $('#tf-model').value, think: selectedThink() };
+  if ($('#tf-ctx').value) body.ctx = +$('#tf-ctx').value;
+  return body;
+}
+
+function renderProfiles() {
+  const box = $('#batch-profiles');
+  box.hidden = !calibration?.profiles.length;
+  box.replaceChildren();
+  for (const p of calibration?.profiles ?? []) {
+    const best = calibration.recommended === p.parallel;
+    const name = best ? tr('Recommended · {0}×', '推荐 · {0} 路', p.parallel) : tr('{0} parallel', '{0} 路并发', p.parallel);
+    const cell = batchCell(name, batchRate(p.throughput_tps), label('ttftShort') + ' P50 ' + batchTime(p.ttft_p50_ms));
+    cell.dataset.parallel = p.parallel;
+    cell.classList.toggle('recommended', best);
+    box.append(cell);
+  }
+}
+
+function resetCalibration() {
+  if (!calibration) return;
+  if (calibration.active) batchCtrl?.abort();
+  calibration = null;
+  renderProfiles();
+  renderModelControls();
+  renderBatchStatus();
+}
+
+$('#batch-tune').onclick = async () => {
+  if ($('#batch-tune').disabled) return;
+  const body = batchModel();
+  const test = { model: body.model, active: true, profiles: [], status: () => tr('Calibrating · Warmup…', '正在校准 · 预热中…') };
+  calibration = test;
+  batchCtrl = new AbortController();
+  renderModelControls();
+  renderProfiles();
+  renderBatchStatus();
+  try {
+    const res = await postInference('/api/batch/tune', body, batchCtrl.signal);
+    let summary;
+    const valid = p => [1, 2, 4].includes(p?.parallel) && Number.isFinite(p.throughput_tps);
+    await readNdjson(res, row => {
+      if (summary) throw new Error(tr('Unexpected data after summary', '汇总后出现多余数据'));
+      if (row.done === true) { summary = row; return; }
+      if (!valid(row) || ![1, 2].includes(row.round)) throw new Error(tr('Invalid calibration result', '校准结果无效'));
+      test.profiles = [...test.profiles.filter(p => p.parallel !== row.parallel), row].sort((a, b) => a.parallel - b.parallel);
+      test.status = () => tr('Calibrating · Round {0} / 2 · {1} parallel', '正在校准 · 第 {0} / 2 轮 · {1} 路并发', row.round, row.parallel);
+      renderProfiles();
+      renderBatchStatus();
+    });
+    if (!Array.isArray(summary?.profiles) || !summary.profiles.every(valid)
+      || new Set(summary.profiles.map(p => p.parallel)).size !== 3
+      || !summary.profiles.some(p => p.parallel === summary.recommended)) {
+      throw new Error(tr('Incomplete calibration', '校准响应不完整'));
+    }
+    test.profiles = summary.profiles;
+    test.recommended = summary.recommended;
+    test.status = () => tr('Recommended · {0} parallel · Tested in {1}', '推荐 {0} 路并发 · 校准用时 {1}',
+      test.recommended, batchTime(summary.elapsed_ms));
+  } catch (error) {
+    test.profiles = [];
+    test.failed = !batchCtrl.signal.aborted;
+    test.status = test.failed ? () => tr('Calibration failed · {0}', '校准失败 · {0}', error.message) : () => tr('Aborted', '已中止');
+  } finally {
+    test.active = false;
+    batchCtrl = null;
+    renderProfiles();
+    renderBatchStatus();
+    renderModelControls();
+  }
+};
+$('#batch-tune-apply').onclick = () => {
+  if (!calibration?.recommended || $('#batch-tune-apply').disabled) return;
+  $('#batch-parallel').value = String(calibration.recommended);
+  calibration.status = () => tr('Applied · {0} parallel', '已应用 {0} 路并发', calibration.recommended);
+  renderBatchStatus();
+};
+$('#batch-parallel').onchange = () => {
+  if (!calibration?.recommended) return;
+  calibration.status = null;
+  renderBatchStatus();
+};
+
+// Only the last successful batch is retained in page memory for an exact comparison.
+let batchReport = null, batchStatus = () => '', batchFailed = false;
+let previousBatch = null, comparison = null;
 function renderBatchStatus() {
-  $('#batch-status').textContent = batchStatus();
+  $('#batch-status').textContent = (calibration?.status ?? batchStatus)();
+  $('#batch-status').classList.toggle('bad', calibration?.status ? !!calibration.failed : batchFailed);
   $('#batch-download').disabled = !batchReport?.summary;
   $('#batch-results').hidden = !batchReport?.results.length;
 }
 function renderBatch() {
   renderBatchStatus();
+  renderProfiles();
+  renderBatchMetrics();
   $('#batch-results').replaceChildren();
   batchReport?.results.forEach(insertBatchResult);
 }
@@ -3071,9 +3241,12 @@ function insertBatchResult(result) {
   const list = $('#batch-results'), item = document.createElement('li');
   item.value = result.index + 1;
   item.dataset.index = result.index;
-  const ttft = result.ttft_ms == null ? '—' : fSec(result.ttft_ms / 1000);
-  item.textContent = tr('{0} · TTFT {1} · Cached tokens {2} · Output tokens {3}', '{0} · 首 token {1} · 缓存命中 {2} token · 输出 {3} token',
-    fSec(result.elapsed_ms / 1000), ttft, fNum(result.cached_tokens), fNum(result.decoded));
+  const queue = Number.isFinite(result.queue_ms) ? tr(' · Queue {0}', ' · 排队 {0}', batchTime(result.queue_ms)) : '';
+  item.textContent = result.reused_from != null
+    ? tr('Reused #{0}', '复用第 {0} 条结果', result.reused_from + 1)
+    : tr('{0} · TTFT {1} · Cached tokens {2} · Output tokens {3}', '{0} · 首 token {1} · 缓存命中 {2} token · 输出 {3} token',
+      batchTime(result.elapsed_ms), batchTime(result.ttft_ms), fNum(result.cached_tokens), fNum(result.decoded)) + queue;
+  if (result.done_reason === 'length') item.append(tr(' · Output limit reached', ' · 已达输出上限'));
   if (result.thinking) {
     const thought = document.createElement('details'), title = document.createElement('summary');
     title.textContent = label('thinking');
@@ -3087,34 +3260,73 @@ function insertBatchResult(result) {
   list.insertBefore(item, next ?? null);
 }
 
+function renderBatchMetrics() {
+  const metrics = $('#batch-metrics'), compare = $('#batch-comparison');
+  compare.hidden = !comparison;
+  if (comparison) {
+    const { before, after, identical, total } = comparison;
+    const delta = before > 0 && Number.isFinite(after) ? 100 * (after / before - 1) : null;
+    const change = delta == null ? '' : ` (${delta > 0 ? '+' : ''}${delta.toFixed(1)}%)`;
+    const title = document.createElement('b');
+    title.textContent = tr('Previous → current · {0} → {1}{2} · Identical answers {3} / {4}',
+      '上次 → 本次 · {0} → {1}{2} · 相同答案 {3} / {4}', batchTime(before), batchTime(after), change, identical, total);
+    compare.replaceChildren(title, tr('Parallel execution, cache state and sampling can change timing and answers, even with a fixed seed.', '即使固定种子，并发、缓存和采样也可能改变耗时和答案。'));
+  }
+  const stats = batchReport?.summary;
+  metrics.hidden = !parallelAvailable || (!stats && !batchReport?.results.length);
+  if (metrics.hidden) return;
+  if (!stats) {
+    // Count only finished generations. Wall-clock throughput comes from the final server summary.
+    const generated = batchReport.results.filter(r => r.reused_from == null);
+    const decoded = generated.every(r => Number.isFinite(r.decoded)) ? generated.reduce((n, r) => n + r.decoded, 0) : null;
+    metrics.replaceChildren(
+      batchCell(tr('Generated', '实际生成'), fNum(generated.length)),
+      batchCell(tr('Reused', '复用答案'), fNum(batchReport.results.filter(r => r.reused_from != null).length)),
+      batchCell(tr('Output tokens', '生成 token'), fNum(decoded)));
+    return;
+  }
+  metrics.replaceChildren(
+    batchCell(tr('Batch throughput', '整批吞吐'), batchRate(stats.throughput_tps),
+      tr('{0} tokens generated', '生成 {0} token', fNum(stats.decoded))),
+    batchCell(tr('TTFT · P50', '首 token · P50'), batchTime(stats.ttft_p50_ms), 'P95 ' + batchTime(stats.ttft_p95_ms)),
+    batchCell(tr('Generated / reused', '实际生成 / 复用'), fNum(stats.generated) + ' / ' + fNum(stats.reused),
+      tr('{0} parallel', '{0} 路并发', fNum(stats.parallel))),
+    batchCell(tr('Cached tokens', '缓存命中 token'), fNum(stats.cached_tokens),
+      tr('Total {0}', '总耗时 {0}', batchTime(stats.elapsed_ms))));
+}
+
 $('#batch-run').onclick = async () => {
   const seed = $('#batch-seed');
   if ($('#batch-run').disabled || !$('#tf-max').reportValidity() || !seed.reportValidity()) return;
-  const model = $('#tf-model').value, order = $('#batch-order').value;
+  const order = $('#batch-order').value;
   // Strip just the separator line and its two line breaks. Preserve all other whitespace.
   const prompts = $('#batch-prompts').value.split(/^---$/m, 65).map((p, i, parts) =>
     p.slice(i ? 1 : 0, i < parts.length - 1 ? -1 : undefined));
   const total = prompts.length;
   batchReport = null;
-  $('#batch-status').classList.remove('bad');
+  comparison = null;
+  if (calibration) calibration.status = null;
+  batchFailed = false;
   if (total > 64 || prompts.some(p => !p.trim())) {
     batchStatus = () => tr('Batch failed · Enter 1–64 non-empty prompts.', '批量运行失败 · 请输入 1 至 64 条非空提示词。');
-    $('#batch-status').classList.add('bad');
+    batchFailed = true;
     renderBatch();
     return;
   }
-  const body = { model, order, prompts, max_tokens: +$('#tf-max').value, think: selectedThink() };
-  if (seed.value !== '') body.seed = seed.valueAsNumber;
-  if ($('#tf-ctx').value) body.ctx = +$('#tf-ctx').value;
+  const settings = { ...batchModel(), max_tokens: +$('#tf-max').value };
+  if (seed.value !== '') settings.seed = seed.valueAsNumber;
+  const options = { ...settings, order };
+  if (parallelAvailable && +$('#batch-parallel').value > 1) options.parallel = +$('#batch-parallel').value;
+  if (parallelAvailable && settings.seed != null && $('#batch-merge').checked) options.merge_duplicates = true;
   batchCtrl = new AbortController();
   const results = [];
   let completed = 0, summary;
-  batchReport = { model, order, seed: body.seed, results };
+  batchReport = { ...options, results };
   batchStatus = () => tr('Completed {0} / {1}', '已完成 {0} / {1}', completed, total);
   renderBatch();
   renderModelControls();
   try {
-    const res = await postInference('/api/batch', body, batchCtrl.signal);
+    const res = await postInference('/api/batch', { ...options, prompts }, batchCtrl.signal);
     await readNdjson(res, chunk => {
       if (summary) throw new Error(tr('Unexpected data after summary', '汇总后出现多余数据'));
       if (chunk.done === true) { summary = chunk; return; }
@@ -3126,10 +3338,21 @@ $('#batch-run').onclick = async () => {
       completed++;
       insertBatchResult(chunk);
       renderBatchStatus();
+      renderBatchMetrics();
     }, 24 * 1024 * 1024); // The batch endpoint permits 16 MiB of output before JSON escaping.
     if (!summary || completed !== total) throw new Error(tr('Incomplete batch', '批量响应不完整'));
     batchReport.summary = summary;
-    const cached = results.every(r => Number.isFinite(r.cached_tokens))
+    if (parallelAvailable) {
+      // Allow scheduling and duplicate policy to differ, but compare the same workload and generation settings.
+      const key = JSON.stringify(settings);
+      if (previousBatch?.key === key && previousBatch.prompts.length === total
+        && prompts.every((p, i) => p === previousBatch.prompts[i])) {
+        const identical = results.filter((r, i) => r.response === previousBatch.answers[i]).length;
+        comparison = { before: previousBatch.elapsed, after: summary.elapsed_ms, identical, total };
+      }
+      previousBatch = { key, prompts, answers: results.map(r => r.response), elapsed: summary.elapsed_ms };
+    }
+    const cached = !parallelAvailable && results.every(r => Number.isFinite(r.cached_tokens))
       ? results.reduce((sum, r) => sum + r.cached_tokens, 0) : null;
     batchStatus = () => tr('Complete · {0} prompts · {1} · {2}', '完成 · {0} 条 · {1} · {2}', completed,
       fSec(summary.elapsed_ms / 1000), summary.reordered ? tr('Grouped by prefix', '已按前缀分组') : tr('Input order', '保持输入顺序'))
@@ -3138,11 +3361,12 @@ $('#batch-run').onclick = async () => {
     if (batchCtrl.signal.aborted) batchStatus = () => tr('Aborted · {0} / {1}', '已中止 · {0} / {1}', completed, total);
     else {
       batchStatus = () => tr('Batch failed · {0}', '批量运行失败 · {0}', error.message);
-      $('#batch-status').classList.add('bad');
+      batchFailed = true;
     }
   } finally {
     batchCtrl = null;
     renderBatchStatus();
+    renderBatchMetrics();
     renderModelControls();
   }
 };

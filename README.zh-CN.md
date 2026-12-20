@@ -104,13 +104,36 @@ ollama run qwen3:4b
 
 ## 实用操作
 
+### 并行推理与投机解码
+
+下面两条启动命令任选其一。第一条为本机模型开启 4 个并行槽位，第二条额外请求 N-gram 投机解码，适合保留大段原文的局部改写。
+
+```sh
+ollama-hud launch --parallel 4 --open
+ollama-hud launch --parallel 4 --speculative --open
+```
+
+`launch` 会在本机空闲端口启动独立的 Ollama。可用 `--ollama-bin 路径` 和 `--models 目录` 指定程序和已有模型库。仅子进程设置 `OLLAMA_NO_CLOUD=1` 和 `OLLAMA_NOPRUNE=1`，使用临时主目录、日志和服务端试飞记录。按 Ctrl+C 退出前请导出需要保留的结果。已有 Ollama 及其设置保持不变，同时运行多个实例会增加内存占用。连接现有服务请用 `serve`。
+
+- **多条长回答**。在「基准实验室」展开「批量推理」，选「长回答示例」，填写种子，先以 1 路运行。点击「校准并发数」和「应用推荐值」，再运行同一批。页面会比较耗时和逐字相同的答案数，仅在当前页内存中保留上批成功的提示词和答案用于对照。即使固定种子，并发时答案也可能不同。
+- **校准**。预热一次后发送 24 条合成短请求，对 1、2、4 路各测两轮，取较低的吞吐和较高的首 token 延迟中位数。达到最快档吞吐 90% 的档位中，推荐并发数最小的一档。提高服务端并行槽位数需要更多上下文内存，首 token 延迟也可能变长。请用自己的任务复测。[Ollama 并发说明](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests)
+- **同批去重**。填写非负整数种子后，可勾选共用答案或使用 `--merge-duplicates`。同一批内逐字节相同的输入只生成一次。复用行的 `reused_from` 指向原始序号（从 0 开始），生成计数为空，整批吞吐只统计实际生成的 token。希望同一问题得到多个独立回答时请保持关闭。
+- **局部改写**。在「试飞基准测试」中点「局部改写」。本机 Ollama 0.40.25 自带的 llama-server 支持 `LLAMA_ARG_SPEC_TYPE=ngram-simple`，通过原模型批量验证候选词元。其他后端可能忽略该设置。可在「层与缓存分配」查看日志确认的实现名和最近一次有报告的候选采纳数。无候选、日志不兼容或多个运行器无法区分时可能没有数据。自由写作可能变慢。[性能实测与限制](PERF.md#parallel-batches-and-drafts)
+
+在另一终端把 `OLLAMA_HOST` 设为启动时打印的 **Ollama 地址**，或用 `--ollama` 指定。客户端默认逐条发送，`--parallel` 支持 1 至 8 路，与服务端槽位数分开设置。
+
+```sh
+ollama-hud tune --model qwen2.5:0.5b --ctx 2048 --think off > calibration.json
+ollama-hud batch --model qwen2.5:0.5b --input prompts.json --ctx 2048 --parallel 4 --seed 42 > parallel.json
+```
+
 ### 预热与批量推理
 
 在 **基准实验室 → 试飞基准测试** 中选好模型和上下文，取消勾选「冷启动」，点击 **预热 · 10 分钟**。座舱用空请求提前加载模型，你可以同时准备问题。预热需要时间和内存，后续请求或内存压力可能改变驻留时间。[Ollama 模型驻留说明](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately)
 
-**对同一组资料反复提问** 时，展开 **批量推理 · 前缀复用**，点击「填入示例」或用单独一行 `---` 分隔 1 至 64 条完整、相互独立的提示词。把原文放在问题前面，确保每条都能放入所选上下文。每条请求都交给 Ollama 重新生成。座舱按输入顺序显示答案，可导出 JSON。导出的文件可能含模型的思考文本。
+**对同一组资料反复提问** 时，展开 **批量推理**，点击「共享长文示例」或用单独一行 `---` 分隔 1 至 64 条完整、相互独立的提示词。把原文放在问题前面，确保每条都能放入所选上下文。默认每条请求都交给 Ollama 重新生成。座舱按输入顺序显示答案，可导出 JSON。导出的文件可能含模型的思考文本。
 
-Rust 引擎比较原序和分组后相邻提示词的公共前缀总字节数。若分组至少能多复用 128 字节的相邻前缀，就按前缀顺序逐条发出请求。实际命中由 Ollama 决定。适合长输入、短回答，已缓存所有文档时收益可能很小。只作用于这里提交的批次，不会改动其他客户端的请求、模型参数文件或 `bench` 的执行顺序。
+Rust 引擎比较原序和分组后相邻提示词的公共前缀总字节数。若分组至少能多复用 128 字节的相邻前缀，就按前缀顺序调度，默认逐条执行。实际命中由 Ollama 决定。适合长输入、短回答，已缓存所有文档时收益可能很小。只作用于这里提交的批次，不会改动其他客户端的请求、模型参数文件或 `bench` 的执行顺序。
 
 命令行接受 UTF-8 JSON 字符串数组。下面第一条命令只生成示例输入，不会调用或卸载模型。
 
@@ -230,7 +253,8 @@ flowchart LR
 | 方法 | 路径 | 数据或操作 |
 | --- | --- | --- |
 | GET | `/api/health` | 引擎版本、平台、运行时间、录制状态和 Ollama 连通性。 |
-| POST | `/api/batch` | Rust 实时模式。提交 `{"model":"qwen2.5:0.5b","prompts":["问题一","问题二"],"max_tokens":128}`，可选 `order`、`ctx`、`seed`、`think`。每完成一条返回一行 NDJSON，`index` 从 0 开始，末行有 `done:true` 或 `error`。请求体上限 8 MiB，每批生成文本合计上限 16 MiB。并发批次返回 429，断开连接会取消后续请求。 |
+| POST | `/api/batch/tune` | Rust 实时模式。发送 `model`，可选 `ctx` 和 `think`。六行 NDJSON 测量值之后是包含 `profiles` 与 `recommended` 的汇总。校准与批量推理互斥。 |
+| POST | `/api/batch` | Rust 实时模式。提交 `{"model":"qwen2.5:0.5b","prompts":["问题一","问题二"],"max_tokens":128}`，可选 `order`、`ctx`、`seed`、`think`、`parallel`、`merge_duplicates`。每完成一条返回一行 NDJSON，`index` 从 0 开始，末行有 `done:true` 或 `error`。请求体上限 8 MiB，每批生成文本合计上限 16 MiB。并发批次返回 429，断开连接会取消后续请求。 |
 | GET | `/api/snapshot` | 当前遥测的 JSON 快照。 |
 | GET | `/api/stream` | 先发送初始快照，随后推送服务端事件（SSE）。实时模式默认间隔为 250 ms。回放模式会跳过重复帧，并推送控制状态变化。 |
 | GET | `/api/replay` | 返回由 `[相对毫秒数, 解码速度]` 组成的曲线。当前时钟可从快照的 `engine.playback` 读取。 |

@@ -22,12 +22,16 @@ pub struct Cli {
 pub enum Command {
     /// Start the real-time telemetry engine and web HUD server (default)
     Serve(ServeArgs),
+    /// Launch an isolated local Ollama process with explicit engine settings and a loopback HUD
+    Launch(LaunchArgs),
     /// Launch the interactive fighter-jet Terminal HUD (TUI)
     Tui(TuiArgs),
     /// Run an automated reproducible benchmark suite against Ollama
     Bench(BenchArgs),
     /// Run independent prompts with prefix reuse, writing JSON in input order
     Batch(BatchArgs),
+    /// Calibrate batch concurrency with a warmup and 24 synthetic requests
+    Tune(TuneArgs),
     /// Inspect a recorded telemetry JSON file (e.g. demo/demo.json)
     ReplayInfo {
         /// Path to the recorded JSON telemetry file
@@ -80,6 +84,28 @@ pub struct ServeArgs {
     /// Override path to index.html (defaults to adjacent index.html or embedded copy)
     #[arg(long)]
     pub ui_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct LaunchArgs {
+    /// Ollama executable (uses PATH by default)
+    #[arg(long, default_value = "ollama")]
+    pub ollama_bin: PathBuf,
+    /// Existing local model directory (defaults to ~/.ollama/models)
+    #[arg(long, env = "OLLAMA_MODELS")]
+    pub models: Option<PathBuf>,
+    /// Model slots for the new Ollama instance. More slots require more memory
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8))]
+    pub parallel: u8,
+    /// Request experimental ngram-simple drafts on compatible llama-server builds
+    #[arg(long)]
+    pub speculative: bool,
+    /// HUD port (default selects a free loopback port)
+    #[arg(long, default_value_t = 0)]
+    pub port: u16,
+    /// Open the HUD in a browser
+    #[arg(long)]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -222,6 +248,14 @@ pub struct BatchArgs {
     #[arg(long, value_enum, default_value_t = BatchOrder::Prefix)]
     pub order: BatchOrder,
 
+    /// Maximum in-flight generations. Ollama must also support parallel requests
+    #[arg(long, default_value_t = 1)]
+    pub parallel: usize,
+
+    /// Reuse the same answer within this batch for byte-identical prompts (requires --seed)
+    #[arg(long, requires = "seed")]
+    pub merge_duplicates: bool,
+
     /// Per-prompt output limit, 1–8192
     #[arg(long, default_value_t = 256)]
     pub max_tokens: u32,
@@ -235,6 +269,22 @@ pub struct BatchArgs {
     pub seed: Option<i32>,
 
     /// Thinking mode
+    #[arg(long, value_enum, default_value_t = ThinkMode::Auto)]
+    pub think: ThinkMode,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct TuneArgs {
+    /// Ollama API base URL
+    #[arg(long, env = "OLLAMA_HOST", default_value = "127.0.0.1:11434")]
+    pub ollama: String,
+    /// Model for all probes
+    #[arg(short, long)]
+    pub model: String,
+    /// Override the context window
+    #[arg(long)]
+    pub ctx: Option<u32>,
+    /// Thinking mode for the probes
     #[arg(long, value_enum, default_value_t = ThinkMode::Auto)]
     pub think: ThinkMode,
 }
@@ -344,6 +394,21 @@ pub fn default_data_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_is_opt_in_and_separate_from_regular_serving() {
+        let Some(Command::Launch(args)) = Cli::try_parse_from(["hud", "launch"]).unwrap().command
+        else {
+            panic!("expected launch");
+        };
+        assert!(!args.speculative);
+        assert_eq!(args.parallel, 1);
+        assert!(!args.open);
+        assert!(Cli::try_parse_from(["hud", "launch", "--parallel", "9"]).is_err());
+        assert!(Cli::try_parse_from(["hud", "launch", "--parallel", "0"]).is_err());
+        assert!(Cli::try_parse_from(["hud", "launch", "--lan"]).is_err());
+        assert!(Cli::try_parse_from(["hud", "serve", "--speculative"]).is_err());
+    }
 
     #[test]
     fn normalizes_ollama_hosts() {

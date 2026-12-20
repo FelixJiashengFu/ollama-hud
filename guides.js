@@ -49,7 +49,7 @@ window.HUD_GUIDES = {
       description: 'Use the live Rust HUD for independent questions about the same documents.',
       steps: [
         'In Bench Lab, select the model and enough context. Turn off Cold start and choose Preload to load the model while you prepare the prompts. The 10-minute idle timer can change on the next request.',
-        'Open Batch inference and load the example. For your own questions, put each complete prompt between separator lines containing only ---. Put common material first and the question last.',
+        'Open Batch inference and select Shared text. For your own questions, put each complete prompt between separator lines containing only ---. Put common material first and the question last.',
         'Set a seed and run the batch. The HUD groups similar openings and shows each answer in its original position. Save results to keep the answers and timings.',
         'Compare against Input order from the same starting cache state. A runner that already holds all documents may see little improvement. Check the answers separately.'
       ],
@@ -57,6 +57,30 @@ window.HUD_GUIDES = {
       links: [
         { label: 'Generate API and cache counters', url: 'https://docs.ollama.com/api/generate' }
       ]
+    },
+    {
+      id: 'drafts',
+      title: 'Test speculative decoding',
+      description: 'For edits that retain most of the input, a compatible runner can propose matching runs of tokens and verify them in groups. Free-form generation may be slower.',
+      steps: [
+        'Start a separate engine with the command below. The setting applies only to its local Ollama process. Keep only one runner active for unambiguous telemetry.',
+        'Select Local edit in Test Flight and run it. In Layer & cache allocation, look for ngram-simple and the last reported accepted and proposed token counts.',
+        'Compare a warm run against a separate launch without --speculative. Check output text, output length and total time. Some Ollama versions or backends may ignore this experimental setting.'
+      ],
+      command: 'ollama-hud launch --speculative --open',
+      links: []
+    },
+    {
+      id: 'parallel',
+      title: 'Tune batch throughput',
+      description: 'Use the live Rust HUD to compare parallel requests. A higher batch rate can still mean a longer wait for the first token.',
+      steps: [
+        'Choose a model, context and thinking mode. When the server is idle, select Calibrate parallelism. One warmup and 24 short synthetic requests test 1, 2 and 4 concurrent requests twice. Calibration sends none of your prompts.',
+        'Review throughput and median time to first token, then apply the recommendation if it suits your workload. Parallel execution needs Ollama support and more memory. Changing the model, context or thinking mode clears the recommendation.',
+        'Run your own batch twice, first with one request at a time and then with the recommended setting. Keep prompts, seed, model and generation settings fixed. Compare total time and identical answers. Cache state and sampling can affect both.',
+        'For repeated prompts, enter a seed and opt in to reuse one answer per exact match within this batch. The HUD counts generated tokens once and divides by total batch time. The result download contains answers, so review it before sharing.'
+      ],
+      links: []
     },
     {
       id: 'memory',
@@ -166,7 +190,7 @@ window.HUD_GUIDES = {
       description: '在 Rust 版实时座舱中，对同一组资料批量提出相互独立的问题。',
       steps: [
         '进入「基准实验室」，选择模型和足够的上下文。取消勾选「冷启动」，点击「预热」，准备提示词时就能加载模型。下一次请求可能改变 10 分钟的空闲驻留时间。',
-        '展开「批量推理」，点击「填入示例」。使用自己的资料时，用单独一行 --- 隔开完整提示词。把共同资料放在开头，问题放在末尾。',
+        '展开「批量推理」，点击「共享长文示例」。使用自己的资料时，用单独一行 --- 隔开完整提示词。把共同资料放在开头，问题放在末尾。',
         '固定种子后点击「批量运行」。座舱会将开头相似的请求排在一起，答案按输入顺序显示。点击「保存结果」可导出答案和计时。',
         '在相同的初始缓存状态下与「按输入顺序」对照。如果运行器已经缓存了所有资料，提速可能很小。答案是否正确仍需单独核对。'
       ],
@@ -174,6 +198,30 @@ window.HUD_GUIDES = {
       links: [
         { label: 'Ollama 生成 API 与缓存计数', url: 'https://docs.ollama.com/api/generate' }
       ]
+    },
+    {
+      id: 'drafts',
+      title: '测试投机解码',
+      description: '局部改写会保留大段原文。兼容的运行器可以尝试从已有文本中找到后续候选词元，由模型一次验证多个候选。自由写作可能变慢。',
+      steps: [
+        '用下方命令启动独立引擎，设置仅影响本次本机进程。同时存在多个运行器时，日志可能无法区分任务。',
+        '在「试飞基准测试」中选择「局部改写」并开始。在「层与缓存分配」中检查 ngram-simple 和最近一次报告的候选采纳数。',
+        '与去掉 --speculative 参数的热运行对比，检查答案、输出长度与耗时。部分 Ollama 版本或后端可能忽略此实验性选项。'
+      ],
+      command: 'ollama-hud launch --speculative --open',
+      links: []
+    },
+    {
+      id: 'parallel',
+      title: '校准批量推理并发数',
+      description: '在 Rust 版实时座舱里比较多种并发数。整批吞吐提高时，单条请求的首 token 延迟也可能变长。',
+      steps: [
+        '选择模型、上下文和思考模式。在服务空闲时点击「校准并发数」。预热 1 次后，用 24 条合成短请求分两轮测试 1、2、4 路并发，不会发送你输入的提示词。',
+        '看吞吐量与首 token 延迟中位数，再决定是否「应用推荐值」。并行执行需要 Ollama 服务支持，且占用更多内存。更换模型、上下文或思考模式后推荐值失效。',
+        '先将并发数设为 1，再用推荐值运行同一批任务。固定提示词、种子、模型和生成设置，比较总耗时和相同答案数。缓存状态与采样随机性都可能影响结果。',
+        '如需合并重复任务，填写种子并勾选共用答案。同批完全相同的提示词只生成一次。整批吞吐量按实际生成的 token 数除以总耗时计算。导出的文件包含答案，分享前请检查。'
+      ],
+      links: []
     },
     {
       id: 'memory',

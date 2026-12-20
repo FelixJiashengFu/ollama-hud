@@ -31,6 +31,8 @@ struct Patterns {
     compute: Regex,
     flash: Regex,
     flash_on: Regex,
+    speculative: Regex,
+    draft_acceptance: Regex,
     mmproj: Regex,
     started: Regex,
     new_prompt: Regex,
@@ -70,6 +72,11 @@ static RX: LazyLock<Patterns> = LazyLock::new(|| {
     compute: Regex::new(r"sched_reserve:\s+(\S+) compute buffer size =\s+([\d.]+) MiB").unwrap(),
     flash: Regex::new(r"llama_context: flash_attn\s+=\s+(\w+)").unwrap(),
     flash_on: Regex::new(r"flash attention is enabled").unwrap(),
+    speculative: Regex::new(r"adding speculative implementation '([a-zA-Z0-9_-]{1,64})'").unwrap(),
+    draft_acceptance: Regex::new(
+        r"task \d+ \|\s+draft acceptance =\s+[\d.]+ \(\s*(\d+) accepted /\s*(\d+) generated\)",
+    )
+    .unwrap(),
     mmproj: Regex::new(r"memory usage of mmproj is ([\d.]+) MiB").unwrap(),
     started: Regex::new(r"llama-server started in ([\d.]+) seconds").unwrap(),
     new_prompt: Regex::new(r"task (\d+) \| new prompt, .*task\.n_tokens = (\d+)").unwrap(),
@@ -101,6 +108,7 @@ pub struct LogParser {
     pub current_port: Option<u16>,
     observed_ports: Vec<u16>,
     kv_kind: String,
+    pending_speculative: Option<String>,
     pub loads: HashMap<u16, LoadInfo>,
     pub tasks: HashMap<String, TaskInfo>,
     task_order: VecDeque<String>,
@@ -247,6 +255,7 @@ impl LogParser {
             self.loads.insert(port, info);
             self.current_port = Some(port);
             self.kv_kind.clear();
+            self.pending_speculative = None;
             return;
         }
 
@@ -420,6 +429,25 @@ impl LogParser {
             load.flash_attn = Some("enabled".to_string());
             return;
         }
+        if let Some(c) = RX.speculative.captures(line) {
+            self.pending_speculative = Some(c[1].to_string());
+            return;
+        }
+        if line.contains("speculative decoding context initialized") {
+            if let Some(name) = self.pending_speculative.take() {
+                load.speculative = Some(name);
+            }
+            return;
+        }
+        if let Some(c) = RX.draft_acceptance.captures(line) {
+            if let (Ok(accepted), Ok(generated)) = (c[1].parse(), c[2].parse())
+                && accepted <= generated
+            {
+                load.draft_accepted = Some(accepted);
+                load.draft_generated = Some(generated);
+            }
+            return;
+        }
         if let Some(c) = RX.mmproj.captures(line) {
             load.mmproj_mib = c[1].parse().ok();
             return;
@@ -506,6 +534,62 @@ task 7 | stop processing: n_tokens = 228, truncated = 1
         assert_eq!(task.pp_ms, Some(224.0));
         assert_eq!(task.tg_tokens, Some(100));
         assert_eq!(task.truncated, Some(true));
+    }
+
+    #[test]
+    fn reports_initialized_speculation_and_last_reported_task_only() {
+        let mut p = LogParser::default();
+        let start = "msg=\"starting llama-server\" args=\"--port 55394\"\n";
+        p.ingest_chunk(start);
+        p.ingest_chunk("spec common_specu: adding speculative implementation 'ngram-simple'\n");
+        assert!(p.get_load(55394).unwrap().speculative.is_none());
+        p.ingest_chunk(
+            "srv    load_model: speculative decoding context initialized\n\
+             slot print_timing: id  0 | task 0 | draft acceptance = 1.00000 (  113 accepted /   113 generated), mean len = 38.67\n",
+        );
+        let load = p.get_load(55394).unwrap();
+        assert_eq!(load.speculative.as_deref(), Some("ngram-simple"));
+        assert_eq!(load.draft_accepted, Some(113));
+        assert_eq!(load.draft_generated, Some(113));
+
+        p.ingest_chunk(
+            "slot print_timing: id  0 | task 32 | draft acceptance = 0.08696 (    2 accepted /    23 generated), mean len =  3.00\n\
+             slot print_timing: id  0 | task 52 | total time = 180.00 ms / 24 tokens\n",
+        );
+        let wire = serde_json::to_value(p.get_load(55394)).unwrap();
+        assert_eq!(wire["speculative"], "ngram-simple");
+        assert_eq!(wire["draftAccepted"], 2);
+        assert_eq!(wire["draftGenerated"], 23);
+
+        p.ingest_chunk(start);
+        let legacy = serde_json::to_value(p.get_load(55394)).unwrap();
+        for key in ["speculative", "draftAccepted", "draftGenerated"] {
+            assert!(legacy.get(key).is_none());
+        }
+        serde_json::from_value::<LoadInfo>(legacy).unwrap();
+    }
+
+    #[test]
+    fn avoids_attributing_unconfirmed_or_ambiguous_speculation() {
+        let mut p = LogParser::default();
+        p.ingest_chunk(
+            "msg=\"starting llama-server\" args=\"--port 6000\"\n\
+             spec common_specu: adding speculative implementation 'ngram-simple'\n\
+             msg=\"starting llama-server\" args=\"--port 6001\"\n\
+             srv    load_model: speculative decoding context initialized\n\
+             task 0 | draft acceptance = 0.50000 ( 3 accepted / 2 generated)\n",
+        );
+        p.set_observed_ports([6000, 6001].into_iter());
+        p.ingest_chunk(
+            "spec common_specu: adding speculative implementation 'ngram-simple'\n\
+             srv    load_model: speculative decoding context initialized\n\
+             task 1 | draft acceptance = 0.50000 ( 1 accepted / 2 generated)\n",
+        );
+        for load in p.loads.values() {
+            assert!(load.speculative.is_none());
+            assert!(load.draft_accepted.is_none());
+            assert!(load.draft_generated.is_none());
+        }
     }
 
     #[test]

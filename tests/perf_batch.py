@@ -90,7 +90,7 @@ def main():
                         return sum(r[key] for r in rows)
                     return None
 
-                runs.append(dict(pair=pair+1, wall_ms=wall, **report["summary"],
+                runs.append(dict(report["summary"], pair=pair+1, wall_ms=wall,
                                  prefill_ms=total("prefill_ms"), decode_ms=total("decode_ms"),
                                  decoded=total("decoded"), cached=total("cached_tokens"),
                                  prompt_tokens=total("prompt_tokens"),

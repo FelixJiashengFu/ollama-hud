@@ -1,9 +1,13 @@
-//! Schedule independent Generate requests for a single Ollama runner.
-//! No prompt rewriting, answer memoization or cross-batch state.
+//! Bounded, cancellable inference. Duplicate reuse is opt-in and local to one batch.
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
+use futures_util::future::BoxFuture;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -16,23 +20,34 @@ const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BatchRequest {
-    model: String,
-    prompts: Vec<String>,
+    pub(crate) model: String,
+    pub(crate) prompts: Vec<String>,
     #[serde(default)]
-    order: BatchOrder,
-    max_tokens: u32,
-    ctx: Option<u32>,
-    seed: Option<i32>,
-    think: Option<Value>,
+    pub(crate) order: BatchOrder,
+    pub(crate) max_tokens: u32,
+    pub(crate) ctx: Option<u32>,
+    pub(crate) seed: Option<i32>,
+    pub(crate) think: Option<Value>,
+    #[serde(default = "serial")]
+    pub(crate) parallel: usize,
+    #[serde(default)]
+    pub(crate) merge_duplicates: bool,
 }
 
-#[derive(Serialize)]
+fn serial() -> usize {
+    1
+}
+
+#[derive(Serialize, Default)]
 pub(crate) struct Item {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reused_from: Option<usize>,
+    queue_ms: Option<f64>,
     index: usize,
     response: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     thinking: String,
-    elapsed_ms: f64,
+    elapsed_ms: Option<f64>,
     ttft_ms: Option<f64>,
     prompt_tokens: Option<u64>,
     cached_tokens: Option<u64>,
@@ -50,7 +65,15 @@ pub(crate) struct Summary {
     error: Option<String>,
     order: BatchOrder,
     reordered: bool,
-    elapsed_ms: f64,
+    pub(crate) elapsed_ms: f64,
+    pub(crate) parallel: usize,
+    generated: usize,
+    reused: usize,
+    pub(crate) decoded: Option<u64>,
+    cached_tokens: Option<u64>,
+    pub(crate) throughput_tps: Option<f64>,
+    pub(crate) ttft_p50_ms: Option<f64>,
+    ttft_p95_ms: Option<f64>,
 }
 
 // Lexical order puts every set of strings with the same prefix in one
@@ -81,12 +104,73 @@ fn schedule(prompts: &[String], order: BatchOrder) -> Vec<usize> {
     }
 }
 
+struct Job {
+    index: usize,
+    copies: Vec<usize>,
+}
+
+fn plan(request: &BatchRequest, ids: Vec<usize>) -> VecDeque<Job> {
+    let mut positions = HashMap::<&str, usize>::new();
+    let mut jobs = VecDeque::<Job>::new();
+    for index in ids {
+        if request.merge_duplicates {
+            let pos = *positions
+                .entry(&request.prompts[index])
+                .or_insert(jobs.len());
+            if let Some(existing) = jobs.get_mut(pos) {
+                existing.copies.push(index);
+                continue;
+            }
+        }
+        jobs.push_back(Job {
+            index,
+            copies: Vec::new(),
+        });
+    }
+    jobs
+}
+
+// Reserve bytes for the original and every logical copy before buffering the
+// chunk. All in-flight streams share one budget, independent of concurrency.
+fn reserve(budget: &AtomicUsize, bytes: usize, multiplicity: usize) -> Result<()> {
+    let charge = bytes.saturating_mul(multiplicity);
+    let mut left = budget.load(Ordering::Relaxed);
+    loop {
+        let next = left
+            .checked_sub(charge)
+            .context("batch output exceeds 16 MiB")?;
+        match budget.compare_exchange_weak(left, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(()),
+            Err(current) => left = current,
+        }
+    }
+}
+
+type Generation = BoxFuture<'static, Result<(Item, Vec<usize>)>>;
+
 pub(crate) struct Batch {
-    request: BatchRequest,
-    pending: std::vec::IntoIter<usize>,
+    request: Arc<BatchRequest>,
+    pending: VecDeque<Job>,
+    active: FuturesUnordered<Generation>,
+    copies: VecDeque<Item>,
     reordered: bool,
     started: Instant,
-    remaining_bytes: usize,
+    remaining_bytes: Arc<AtomicUsize>,
+    generated: usize,
+    reused: usize,
+    decoded: Option<u64>,
+    cached: Option<u64>,
+    first_tokens: Vec<f64>,
+}
+
+fn percentile(sorted: &[f64], fraction: f64) -> Option<f64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let rank = (sorted.len() - 1) as f64 * fraction;
+    let low = sorted[rank.floor() as usize];
+    let high = sorted[rank.ceil() as usize];
+    Some(low + (high - low) * rank.fract())
 }
 
 impl Batch {
@@ -115,23 +199,49 @@ impl Batch {
                 "invalid think setting"
             );
         }
+        ensure!((1..=8).contains(&request.parallel), "parallel must be 1–8");
+        ensure!(
+            !request.merge_duplicates || request.seed.is_some_and(|n| n >= 0),
+            "merge_duplicates requires a nonnegative seed"
+        );
         let ids = schedule(&request.prompts, request.order);
         Ok(Self {
             reordered: !ids.is_sorted(),
-            pending: ids.into_iter(),
-            request,
+            pending: plan(&request, ids),
+            request: Arc::new(request),
             started,
-            remaining_bytes: MAX_OUTPUT_BYTES,
+            remaining_bytes: Arc::new(AtomicUsize::new(MAX_OUTPUT_BYTES)),
+            active: FuturesUnordered::new(),
+            copies: VecDeque::new(),
+            generated: 0,
+            reused: 0,
+            decoded: Some(0),
+            cached: Some(0),
+            first_tokens: Vec::new(),
         })
     }
 
     pub(crate) fn summary(&self) -> Summary {
+        let elapsed_ms = millis(self.started.elapsed());
+        let mut ttft = self.first_tokens.clone();
+        ttft.sort_by(f64::total_cmp);
         Summary {
             done: true,
             error: None,
             order: self.request.order,
             reordered: self.reordered,
-            elapsed_ms: millis(self.started.elapsed()),
+            elapsed_ms,
+            parallel: self.request.parallel,
+            generated: self.generated,
+            reused: self.reused,
+            decoded: self.decoded,
+            cached_tokens: self.cached,
+            throughput_tps: self
+                .decoded
+                .filter(|_| elapsed_ms > 0.0)
+                .map(|n| n as f64 * 1000.0 / elapsed_ms),
+            ttft_p50_ms: percentile(&ttft, 0.50),
+            ttft_p95_ms: percentile(&ttft, 0.95),
         }
     }
 
@@ -140,81 +250,120 @@ impl Batch {
         client: &reqwest::Client,
         base: &str,
     ) -> Result<Option<Item>> {
-        let Some(index) = self.pending.next() else {
+        if let Some(copy) = self.copies.pop_front() {
+            self.reused += 1;
+            return Ok(Some(copy));
+        }
+        // No detached tasks. Dropping this batch cancels all pending HTTP calls.
+        while self.active.len() < self.request.parallel {
+            let Some(job) = self.pending.pop_front() else {
+                break;
+            };
+            let request = self.request.clone();
+            let budget = self.remaining_bytes.clone();
+            let client = client.clone();
+            let url = format!("{base}/api/generate");
+            let started = self.started;
+            self.active.push(Box::pin(async move {
+                let item = generate(&request, &client, &url, &job, started, &budget)
+                    .await
+                    .with_context(|| format!("prompt #{}", job.index + 1))?;
+                Ok((item, job.copies))
+            }));
+        }
+        let Some(completed) = self.active.next().await else {
             return Ok(None);
         };
-        let item = self
-            .generate(client, base, index)
-            .await
-            .with_context(|| format!("prompt #{}", index + 1))?;
+        let (item, copies) = completed?;
+        self.generated += 1;
+        self.decoded = self
+            .decoded
+            .zip(item.decoded)
+            .and_then(|(a, b)| a.checked_add(b));
+        self.cached = self
+            .cached
+            .zip(item.cached_tokens)
+            .and_then(|(a, b)| a.checked_add(b));
+        if let Some(t) = item.ttft_ms {
+            self.first_tokens.push(t);
+        }
+        self.copies.extend(copies.into_iter().map(|index| Item {
+            index,
+            reused_from: Some(item.index),
+            response: item.response.clone(),
+            thinking: item.thinking.clone(),
+            done_reason: item.done_reason.clone(),
+            ..Item::default()
+        }));
         Ok(Some(item))
     }
+}
 
-    async fn generate(
-        &mut self,
-        client: &reqwest::Client,
-        base: &str,
-        index: usize,
-    ) -> Result<Item> {
-        let req = &self.request;
-        let mut body = json!({
-            "model": req.model,
-            "prompt": req.prompts[index],
-            "stream": true,
-            "options": {"num_predict": req.max_tokens},
-        });
-        if let Some(ctx) = req.ctx {
-            body["options"]["num_ctx"] = json!(ctx);
-        }
-        if let Some(seed) = req.seed {
-            body["options"]["seed"] = json!(seed);
-        }
-        if let Some(think) = &req.think {
-            body["think"] = think.clone();
-        }
-        let start = Instant::now();
-        let res = client
-            .post(format!("{base}/api/generate"))
-            .json(&body)
-            .timeout(Duration::from_secs(600))
-            .send()
-            .await?;
-        ensure!(
-            res.status().is_success(),
-            "Ollama returned HTTP {}",
-            res.status()
-        );
-        let mut response = String::new();
-        let mut thinking = String::new();
-        let (stats, first) = read_generate_stream(res.bytes_stream(), start, |chunk| {
-            for (key, dest) in [("response", &mut response), ("thinking", &mut thinking)] {
-                if let Some(s) = chunk[key].as_str() {
-                    self.remaining_bytes = self
-                        .remaining_bytes
-                        .checked_sub(s.len())
-                        .context("batch output exceeds 16 MiB")?;
-                    dest.push_str(s);
-                }
-            }
-            Ok(())
-        })
-        .await?;
-        let duration = |key: &str| stats[key].as_u64().map(|ns| ns as f64 / 1e6);
-        Ok(Item {
-            index,
-            response,
-            thinking,
-            elapsed_ms: millis(start.elapsed()),
-            ttft_ms: first.map(millis),
-            prompt_tokens: stats["prompt_eval_count"].as_u64(),
-            cached_tokens: stats["prompt_eval_cached_count"].as_u64(),
-            decoded: stats["eval_count"].as_u64(),
-            prefill_ms: duration("prompt_eval_duration"),
-            decode_ms: duration("eval_duration"),
-            load_ms: duration("load_duration"),
-            done_reason: stats["done_reason"].as_str().map(str::to_owned),
-        })
+async fn generate(
+    req: &BatchRequest,
+    client: &reqwest::Client,
+    url: &str,
+    job: &Job,
+    started: Instant,
+    budget: &AtomicUsize,
+) -> Result<Item> {
+    let index = job.index;
+    let mut body = json!({
+        "model": req.model,
+        "prompt": req.prompts[index],
+        "stream": true,
+        "options": {"num_predict": req.max_tokens},
+    });
+    if let Some(ctx) = req.ctx {
+        body["options"]["num_ctx"] = json!(ctx);
     }
+    if let Some(seed) = req.seed {
+        body["options"]["seed"] = json!(seed);
+    }
+    if let Some(think) = &req.think {
+        body["think"] = think.clone();
+    }
+    let start = Instant::now();
+    let res = client
+        .post(url)
+        .json(&body)
+        .timeout(Duration::from_secs(600))
+        .send()
+        .await?;
+    ensure!(
+        res.status().is_success(),
+        "Ollama returned HTTP {}",
+        res.status()
+    );
+    let mut response = String::new();
+    let mut thinking = String::new();
+    let (stats, first) = read_generate_stream(res.bytes_stream(), start, |chunk| {
+        for (key, dest) in [("response", &mut response), ("thinking", &mut thinking)] {
+            if let Some(s) = chunk[key].as_str() {
+                reserve(budget, s.len(), job.copies.len() + 1)?;
+                dest.push_str(s);
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    let duration = |key: &str| stats[key].as_u64().map(|ns| ns as f64 / 1e6);
+    Ok(Item {
+        index,
+        response,
+        thinking,
+        reused_from: None,
+        queue_ms: Some(millis(start.duration_since(started))),
+        elapsed_ms: Some(millis(start.elapsed())),
+        ttft_ms: first.map(millis),
+        prompt_tokens: stats["prompt_eval_count"].as_u64(),
+        cached_tokens: stats["prompt_eval_cached_count"].as_u64(),
+        decoded: stats["eval_count"].as_u64(),
+        prefill_ms: duration("prompt_eval_duration"),
+        decode_ms: duration("eval_duration"),
+        load_ms: duration("load_duration"),
+        done_reason: stats["done_reason"].as_str().map(str::to_owned),
+    })
 }
 
 fn millis(duration: Duration) -> f64 {
@@ -234,6 +383,8 @@ pub async fn run_batch(args: BatchArgs) -> Result<()> {
         prompts: serde_json::from_slice(&input)
             .context("expected a JSON array of prompt strings")?,
         order: args.order,
+        parallel: args.parallel,
+        merge_duplicates: args.merge_duplicates,
         max_tokens: args.max_tokens,
         ctx: args.ctx,
         seed: args.seed,
@@ -252,7 +403,15 @@ pub async fn run_batch(args: BatchArgs) -> Result<()> {
     let failure = loop {
         match batch.next(&client, &base).await {
             Ok(Some(item)) => {
-                eprintln!("Prompt #{} · {:.1} ms", item.index + 1, item.elapsed_ms);
+                if let Some(from) = item.reused_from {
+                    eprintln!("Prompt #{} · reused #{}", item.index + 1, from + 1);
+                } else {
+                    eprintln!(
+                        "Prompt #{} · {:.1} ms",
+                        item.index + 1,
+                        item.elapsed_ms.unwrap_or_default()
+                    );
+                }
                 results.push(item);
             }
             Ok(None) => break None,
@@ -279,6 +438,22 @@ pub async fn run_batch(args: BatchArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounds_shared_output_including_copies() {
+        let bytes = AtomicUsize::new(30);
+        reserve(&bytes, 6, 4).unwrap();
+        assert!(reserve(&bytes, 7, 1).is_err());
+        reserve(&bytes, 3, 2).unwrap();
+        assert!(reserve(&bytes, 1, 1).is_err());
+    }
+
+    #[test]
+    fn latency_quantiles_exclude_missing_readings() {
+        assert_eq!(percentile(&[], 0.5), None);
+        assert_eq!(percentile(&[3.0], 0.95), Some(3.0));
+        assert_eq!(percentile(&[1.0, 3.0], 0.5), Some(2.0));
+    }
 
     #[test]
     fn skips_marginal_and_already_grouped_work() {
