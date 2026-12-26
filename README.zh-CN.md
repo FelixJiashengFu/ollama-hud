@@ -5,26 +5,56 @@
 [![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Ollama 座舱是用 Rust 编写的本地 [Ollama](https://ollama.com/) 推理与监控工具。在网页或终端查看模型加载、预填充和解码，录制一次会话，再回放变慢的时刻，对照同一台机器上的运行结果。
+**在本机分析 [Ollama](https://ollama.com/) 推理，判断下一批任务是否值得开启投机解码。** 你可以跟踪一次请求、对照开关两组的耗时，再检查模型是否正确完成任务。桌面版、网页座舱、终端界面和命令行共用 Rust 引擎。
 
-**[独立桌面 App](desktop/README.md#桌面版)** · 支持离线回放，也可连接本机 Ollama。
+**[在浏览器体验批次规划](https://felixjiashengfu.github.io/ollama-hud/#planner)** · [下载 v0.6.0](#下载-v060) · [桌面版设置](desktop/README.md#桌面版) · [快速开始](#安装与快速开始)
 
-**[v0.5.0 发布说明](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.5.0)** · [浏览器查看真实配对](https://felixjiashengfu.github.io/ollama-hud/#research) · [研究实验室指南](docs/research-lab.md#研究实验室) · [指标与计算方法](docs/lab-methods.md#研究实验室指标手册) · [逐请求草稿归属](docs/draft-telemetry.md#如何核对草稿统计) · [实测与复现](PERF.md)
-
-## 下载 v0.5.0
-
-| 平台 | 桌面版 | 命令行版 |
-| --- | --- | --- |
-| Windows x64 | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-win32-x64.zip) | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-pc-windows-msvc.zip) |
-| macOS Apple Silicon | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-arm64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-aarch64-apple-darwin.tar.gz) |
-| macOS Intel | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-x64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-apple-darwin.tar.gz) |
-| Linux x64 | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-linux-x64.tar.gz) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-unknown-linux-gnu.tar.gz) |
-
-[下载全部软件包的 SHA-256 清单](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/SHA256SUMS.txt)。
+![Ollama HUD 0.6.0 在 Apple M2 上的实机画面。每种任务连续运行 100 条时，文字纠错建议开启，另外三项建议复测。](docs/views/planner-zh.png)
 
 ## 下一批任务值得切换吗？
 
-使用本地源码构建的座舱，进入 **研究实验室 → 投机建议 → 批次规划**。填写连续请求数和可选的首字、总耗时上限。规划器结合输出校验、启动与预热成本，给出开、关或复测建议。以仓库 JSON 编辑样本为例，关闭组已预热且不设时限时，100 条建议关闭，250 条建议开启。[计算依据与离线命令](docs/batch-planner.md)。
+在 Apple M2 上，我们让 Qwen3 1.7B 修正两处拼写错误，开关两组共 12 份回答全部正确。开启草稿后，每条请求节省的时间中位数为 **141 毫秒**，启动和预热新引擎需要 **1.66 秒**。假设关闭组已经预热，同一组实测数据会给出三种建议。
+
+| 连续请求数 | 预计净节省 | 建议 | 原因 |
+| ---: | ---: | --- | --- |
+| 1 条 | −1.52 秒 | 保持关闭 | 启动和预热所需时间超过单条收益。 |
+| 20 条 | +1.16 秒 | 需要复测 | 中位估计能回本，按最保守情况估算仍会亏时间。 |
+| 100 条 | +12.44 秒 | 建议开启 | 即使按最小单条节省和最大准备耗时计算，整批仍可省时。 |
+
+**这次提速最多的任务却没有通过校验。** Markdown 修改的配对加速比中位数达到 2.08×，但 12 份回答都未通过全文校验，因此规划器要求复测。
+
+表中三种批量均由同一条纠错提示词的 **6 对实测请求**估算。两组各预热 2 次，上下文为 1,024 个 token，输出上限为 128 个 token。估算不含停机、排队等额外耗时。[M2 实测数据](docs/benchmarks/m2-planner.json) 来自 Ollama 0.40.21 附带的 llama-server 原生直连。[查看计算方法](docs/batch-planner.md)。
+
+<details>
+<summary><strong>展开查看回本计算和复测界面</strong></summary>
+
+进入 **研究实验室 → 投机建议 → 批次规划**，填写同类请求数，也可设置首字和总耗时上限。点击 **详情与复测** 查看准备耗时和输出校验。按中位数估算，连续 12 条即可回本。用最小单条节省和最大准备耗时计算，则需要 35 条。本机模型匹配时，可将配置 **带入新建实验**，核对后再开始。
+
+<img src="docs/views/planner-detail-zh.png" width="660" alt="启动及预热成本、12 条和 35 条两种回本估计、输出校验以及带入新建实验按钮">
+
+</details>
+
+[网页回放](https://felixjiashengfu.github.io/ollama-hud/#planner)可切换三个已保存的规划。本机命令行可直接用导出的实验计算其他批量，无需启动模型。
+
+```sh
+ollama-hud lab --plan docs/benchmarks/m2-planner.json --requests 100
+ollama-hud lab --plan docs/benchmarks/m2-planner.json --retest correction --output retest.json
+```
+
+## 下载 v0.6.0
+
+| 平台 | 桌面版 | 命令行版 |
+| --- | --- | --- |
+| Windows x64 | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-win32-x64.zip) | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-x86_64-pc-windows-msvc.zip) |
+| macOS Apple Silicon | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-darwin-arm64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [桌面 ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-darwin-x64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-x86_64-apple-darwin.tar.gz) |
+| Linux x64 | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-linux-x64.tar.gz) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-x86_64-unknown-linux-gnu.tar.gz) |
+
+[下载全部软件包的 SHA-256 清单](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/SHA256SUMS.txt)。
+
+发布包不含模型权重。桌面版可直接打开离线回放。若要实测，请使用本机 Ollama 和已安装的模型。
+
+**[v0.6.0 发布说明](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.6.0)** · [浏览器查看真实配对](https://felixjiashengfu.github.io/ollama-hud/#research) · [研究实验室指南](docs/research-lab.md#研究实验室) · [指标与计算方法](docs/lab-methods.md#研究实验室指标手册) · [逐请求草稿归属](docs/draft-telemetry.md#如何核对草稿统计) · [实测与复现](PERF.md)
 
 ## 什么时候开启 N-gram 投机解码？
 

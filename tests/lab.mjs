@@ -389,7 +389,7 @@ test('only recognized fragments resolve and history restores local selections wi
   location.hash='#planner';
   const ready={...profile,progress:{done:12,total:12}};
   assert.equal(nav.resolve([{...ready,id:'unfinished',status:'running'},ready],null),ready.id);
-  assert.equal(nav.resolve([],null),'~published');
+  assert.equal(nav.resolve([],null),'~planner');
   nav.remember(ready.id,'link');
   assert.equal(location.hash,'#planner');
   assert.doesNotMatch(JSON.stringify(history.state),/private-study-id/);

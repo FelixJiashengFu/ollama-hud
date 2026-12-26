@@ -231,6 +231,7 @@ async fn replay_and_lan_do_not_allow_local_history_or_engine_writes() {
 async fn published_controls_are_read_only_and_embedded_in_the_binary() {
     let (_dir, app) = router(true);
     for (path, count) in [
+        ("/docs/benchmarks/m2-planner.json", 24),
         ("/docs/benchmarks/rtx2080-input.json", 24),
         ("/docs/benchmarks/rtx2080-format.json", 24),
         ("/docs/benchmarks/rtx2080-edits.json", 48),
@@ -427,4 +428,52 @@ async fn planner_shares_local_guards_and_never_enqueues_work() {
     );
     let (_replay, replay) = router(true);
     request(&replay, "/plan", Some(json!({"example":"ab"})), 409).await;
+}
+
+#[tokio::test]
+async fn public_m2_plans_match_recomputation_from_measured_rows() {
+    let (_dir, app) = router(false);
+    let example: Value =
+        serde_json::from_str(include_str!("../docs/benchmarks/m2-planner.json")).unwrap();
+    let plans = example["demo_plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 3);
+    for (recorded, (n, choice)) in plans.iter().zip([(1, "off"), (20, "retest"), (100, "on")]) {
+        let current = request(
+            &app,
+            "/plan",
+            Some(json!({"example":"m2","requests":n})),
+            200,
+        )
+        .await;
+        assert_eq!(current["options"], recorded["options"]);
+        assert_eq!(current["groups"].as_array().unwrap().len(), 4);
+        for (actual, saved) in current["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(recorded["groups"].as_array().unwrap())
+        {
+            for key in [
+                "workload",
+                "n",
+                "decision",
+                "break_even_requests",
+                "conservative_requests",
+                "retest_config",
+            ] {
+                assert_eq!(actual[key], saved[key], "{key} for {n}");
+            }
+            if actual["workload"] == "correction" {
+                assert_eq!(actual["decision"], choice);
+                assert!(
+                    (actual["net_saved_ms"].as_f64().unwrap()
+                        - saved["net_saved_ms"].as_f64().unwrap())
+                    .abs()
+                        < 1e-6
+                );
+            } else {
+                assert_eq!(actual["decision"], "retest");
+            }
+        }
+    }
 }

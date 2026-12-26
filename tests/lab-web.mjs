@@ -59,6 +59,7 @@ try {
     }
     if (['index.html','guides.js','demo/demo.json','demo/draft-flights.json'].includes(file)||/^web\/lab\/[a-z]+\.(mjs|css)$/.test(file))
       return route.fulfill({path:fileURLToPath(new URL(file,root)),...(file.endsWith('.mjs')?{contentType:'text/javascript'}:{})});
+    if (file==='docs/benchmarks/m2-planner.json') return route.fulfill({path:fileURLToPath(new URL(file,root))});
     if (file==='docs/benchmarks/rtx2080-ab.json') return route.fulfill({json:data});
     if (file==='docs/benchmarks/rtx2080-input.json') return route.fulfill({path:fileURLToPath(new URL(file,root))});
     if (file==='docs/benchmarks/rtx2080-format.json') return route.fulfill({json:formatData});
@@ -256,6 +257,18 @@ try {
   assert(await lab.locator('.detail[open]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await page.setViewportSize({width:1440,height:920});
   await page.keyboard.press('Escape');
+  await page.goto('https://fixture.github.io/ollama-hud/#planner');
+  await expectSource('~planner');
+  assert.equal(await lab.locator('#batch-planner').count(),0);
+  for (const [volume,decision] of [['1','Keep off'],['20','Retest'],['100','Enable']]) {
+    await act('demo-volume',volume).click();
+    assert.equal(await act('demo-volume',volume).getAttribute('aria-pressed'),'true');
+    assert.equal(await lab.locator('.plan-table tbody tr').first().locator('b').first().innerText(),decision);
+  }
+  await act('plan-detail').click();
+  assert.equal(await act('plan-retest').count(),0);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(writes,[]);
   await page.goto('https://fixture.github.io/ollama-hud/?recording=drafts');
   await page.locator('#play-peak:visible').waitFor();
   await page.selectOption('#log-source','test');

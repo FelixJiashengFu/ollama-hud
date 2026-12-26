@@ -1,6 +1,6 @@
 # Batch planner · 批次规划
 
-**Should I pay for a runner change to process the next N requests?** Open a completed N-gram A/B study in your **local** Research Lab, select **Advisor → Batch planner**, enter the number of consecutive requests of the same kind and press **Calculate**. The local `#planner` link opens this view. It prefers a completed local study and falls back to the embedded RTX 2080 example. The published static demo and replay mode have no planning service.
+**Should I pay for a runner change to process the next N requests?** Open a completed N-gram A/B study in your **local** Research Lab, select **Advisor → Batch planner**, enter the number of consecutive requests of the same kind and press **Calculate**. The local `#planner` link opens this view. It prefers a completed local study and falls back to the embedded M2 example. [Browser replay](https://felixjiashengfu.github.io/ollama-hud/#planner) and the offline desktop read three recorded plans. Only a local live HUD or the CLI recomputes arbitrary volumes and deadlines.
 
 **这批任务值得切换吗？** 在本机座舱按 **Alt+L → 投机建议 → 批次规划**，输入同类任务的连续请求数。选「关闭组已预热」表示继续关闭无需重新启动。选「两组均冷启动」表示两种方案都要先启动和预热。首字和总耗时上限均可留空，单位为毫秒。计算基于完整实验，页面筛选不会删掉失败样本。
 
@@ -27,7 +27,7 @@ STUDY=docs/benchmarks/rtx2080-ab.json
 
 To run a fresh measurement on a machine with the matching model, review the exported configuration and run `ollama-hud lab --config json-retest.json --output fresh.json`. Then run `ollama-hud lab --plan fresh.json --requests 250`. Each retest uses the built-in task, one tag, one context, one lane, an unprimed prompt, at least two warmups per arm and at least six rounds rounded up to an even count. It omits notes and responses. A capped output doubles the generation budget up to the lower of 1,024 and context minus one. If it cannot increase, no automatic configuration is offered. A fresh study can still fail. Open-ended tasks need a substantive check before a setting can be recommended. The CLI resolves the exact tag against the local catalog at run time. Check the digest on a different installation.
 
-The loopback-only endpoint `POST /api/lab/plan` accepts exactly one local `id` or embedded `example` (`ab`, `input`, `format`, `edits`, `rejected`). It shares the Lab's origin and I/O limits. It accepts no executable, path, URL, prompt or study upload. Use the existing import action for a saved v1 study.
+The loopback-only endpoint `POST /api/lab/plan` accepts exactly one local `id` or embedded `example` (`m2`, `ab`, `input`, `format`, `edits`, `rejected`). It shares the Lab's origin and I/O limits. It accepts no executable, path, URL, prompt or study upload. Use the existing import action for a saved v1 study.
 
 ```json
 {"example":"ab","requests":250,"start":"off","ttft_ms":150,"wall_ms":600}

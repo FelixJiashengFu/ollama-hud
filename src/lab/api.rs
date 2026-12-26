@@ -31,8 +31,12 @@ pub fn routes() -> Router<Arc<AppState>> {
         .nest("/api/lab", api)
         .route("/web/lab/{name}", get(asset));
     for &(name, bytes) in EXAMPLES {
+        let file = match name {
+            "m2" => "m2-planner".to_string(),
+            key => format!("rtx2080-{key}"),
+        };
         routes = routes.route(
-            &format!("/docs/benchmarks/rtx2080-{name}.json"),
+            &format!("/docs/benchmarks/{file}.json"),
             get(move || async move { example_json(bytes) }),
         );
     }
@@ -116,6 +120,10 @@ async fn asset(Path(name): Path<String>) -> Response {
 }
 // Fixed, public, in-binary assets. Never map route input to a file path.
 const EXAMPLES: &[(&str, &[u8])] = &[
+    (
+        "m2",
+        include_bytes!("../../docs/benchmarks/m2-planner.json"),
+    ),
     (
         "ab",
         include_bytes!("../../docs/benchmarks/rtx2080-ab.json"),

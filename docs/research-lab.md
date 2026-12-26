@@ -75,11 +75,14 @@ CLI progress goes to stderr. Outputs must be new files. Press Ctrl+C once to pau
 | `POST /api/lab/experiments` | Validate and enqueue a synthetic workload configuration. |
 | `GET /api/lab/experiments/{id}` | Recomputed JSON summaries and measurements. Add `/csv` for request CSV, or `/raw` to omit the derived summary. |
 | `POST /api/lab/experiments/{id}` | Use `action` equal to `pause`, `resume`, `cancel`, `edit`, `baseline` or `favorite`. |
+| `POST /api/lab/plan` | [Estimate net batch savings](batch-planner.md) for a completed study or an embedded example. |
 | `POST /api/lab/compare` | Compare `baseline` and `candidate` IDs with `threshold_pct`. |
 | `POST /api/lab/combine` | Temporary view of 2–6 completed experiments via `ids`. Checks source status, scheduled rows, hardware, versions, duplicate IDs and pairing. |
 | `POST /api/lab/import` | New local copy of one export. Summaries are recomputed. Legacy `perf_spec.py` timings remain unverified. |
 
 ## 研究实验室
+
+**[批次规划](batch-planner.md)**。从「投机建议」进入，用本机 A/B 结果估算启动和预热成本。[在线示例](https://felixjiashengfu.github.io/ollama-hud/#planner)可查看已保存的三个批量。
 
 **查看重合的点**。[八档修改实验](https://felixjiashengfu.github.io/ollama-hud/#edits)中全部改写的任务没有候选。[原生全拒绝实验](https://felixjiashengfu.github.io/ollama-hud/#rejected)中每组都有草稿，采纳率为 0%。点选散点后用详情顶部的选择器逐对查看，同一个筛选范围内的点即使重合也能查看原始记录。
 

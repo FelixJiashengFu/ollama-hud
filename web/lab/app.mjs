@@ -11,12 +11,13 @@ import {template,ready,progress,history,historyRows,combineBar,sources,editForm,
 import {download,saveJson,saveChart,csv,comparisonCsv,report,exportDialog} from './export.mjs';
 
 const SAMPLE='~published';
+const M2='~planner';
 const INPUTS='~inputs';
 const FORMAT='~format';
 const EDITS='~edits';
 const REJECTED='~rejected';
-const published=new Map([[SAMPLE,'ab'],[INPUTS,'input'],[FORMAT,'format'],[EDITS,'edits'],[REJECTED,'rejected']]);
-const fragments=new Map([[SAMPLE,'#research'],[INPUTS,'#prefill'],[FORMAT,'#format'],
+const published=new Map([[SAMPLE,'ab'],[M2,'m2'],[INPUTS,'input'],[FORMAT,'format'],[EDITS,'edits'],[REJECTED,'rejected']]);
+const fragments=new Map([[SAMPLE,'#research'],[M2,'#planner'],[INPUTS,'#prefill'],[FORMAT,'#format'],
   [EDITS,'#edits'],[REJECTED,'#rejected']]);
 // Only these public fragments are links. A browser entry stores an opaque
 // page-local token, never an experiment ID, prompt, setting, or path to fetch.
@@ -34,14 +35,14 @@ export function studyNavigation(browser) {
     if (saved && (published.has(saved) || headers.some(h=>h.id===saved))) return saved;
     if (location.hash==='#planner') {
       const matches=h=>plannable(h) && h.coverage?.valid_pairs!==0;
-      return headers.find(h=>h.id===previous && matches(h))?.id ?? headers.find(matches)?.id ?? SAMPLE;
+      return headers.find(h=>h.id===previous && matches(h))?.id ?? headers.find(matches)?.id ?? M2;
     }
     if (location.hash==='#research') return initialSource(headers,previous,'speculation',SAMPLE);
     for (const [id,hash] of fragments) if (location.hash===hash) return id;
     return location.hash===''?null:undefined;
   }
   function remember(id,how='select') {
-    if (location.hash && location.hash!=='#planner' && ![...fragments.values()].includes(location.hash)) return;
+    if (location.hash && ![...fragments.values()].includes(location.hash)) return;
     const before=current();
     const hash=how==='auxiliary'?'':id && how==='link' && location.hash==='#planner'?'#planner':fragments.get(id) ??
       (id && how==='link' && location.hash==='#research'?'#research':'');
@@ -284,7 +285,8 @@ class Workspace {
       let result;
       if (published.has(id)) {
         if (this.example?.key!==id) {
-          const response=await fetch(new URL('../../docs/benchmarks/rtx2080-'+published.get(id)+'.json',import.meta.url),
+          const filename=id===M2?'m2-planner':'rtx2080-'+published.get(id);
+          const response=await fetch(new URL('../../docs/benchmarks/'+filename+'.json',import.meta.url),
             {signal:this.signal(),mode:'same-origin',redirect:'error'});
           if (!response.ok) throw Error(tr('Published example unavailable','已发布实例不可用')+' · HTTP '+response.status);
           const data=normalize(await response.json());
@@ -302,7 +304,11 @@ class Workspace {
       if (changed) {
         Object.assign(this.state,{filters:{},recordPage:0,timeA:null,timeB:null,comparison:null,plan:null,planDraft:null});
       }
-      this.page(requested ?? landing(result.raw));
+      // Only this fixed public fixture contains recorded CLI plans.
+      // Never apply a cached plan from a local journal or an import.
+      if (id===M2 && !this.mutable && !this.state.plan)
+        this.state.plan=list(result.raw.demo_plans).find(p=>p.options.requests===100);
+      this.page(requested ?? (id===M2?'advisor':landing(result.raw)));
       if (location.href===startedAt) this.navigation.remember(id,how);
     } catch (error) {
       if (serial!==this.serial) return;
@@ -325,6 +331,7 @@ class Workspace {
     const s=this.state;
     const items=this.headers.map(h=>[h.id,(h.favorite?'★ ':'')+h.name+' · '+label(h.status)]);
     items.push([SAMPLE,tr('Published example · RTX 2080','已发布实例 · RTX 2080')]);
+    items.push([M2,tr('Batch planner · Apple M2','批次规划 · Apple M2')]);
     items.push([INPUTS,tr('Published · Input length vs. speedup','已发布实例 · 输入长度与加速比')]);
     items.push([FORMAT,tr('Plain text · 24 pairs','纯文本对照 · 24 对')]);
     items.push([EDITS,tr('Edit sweep · 48 pairs','八档修改比例 · 48 对')]);
@@ -920,6 +927,15 @@ async copy(text) {
       case 'template':s.editor=template(this.caps,this.options.model,id);this.page('new');break;
       case 'trial':this.detail(tr('Trial measurements','试验实测'),html`<pre>${JSON.stringify(e.tuning.candidates[+id],null,2)}</pre>`);break;
       case 'recommendation':if (e.tuning.verified) saveJson(e.tuning.recommended,'recommended');break;
+      case 'demo-volume':{
+        if (this.mutable || !s.sample || s.publishedId!==M2) break;
+        const choice=list(e.demo_plans).find(p=>String(p.options.requests)===id);
+        if (choice) {
+          s.plan=choice;
+          this.keepFocus('[data-act="demo-volume"][data-id="'+id+'"]');
+        }
+        break;
+      }
       case 'save-plan':if (s.plan) saveJson(s.plan,'ollama-hud-plan');break;
       case 'plan-detail':case 'plan-retest':case 'save-retest':{
         const group=s.plan?.groups[+id];

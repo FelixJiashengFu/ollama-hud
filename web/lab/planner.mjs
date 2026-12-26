@@ -51,7 +51,20 @@ function results(plan,paginate) {
 }
 
 export function batchPlanner({study,state,mutable,paginate}) {
-  if (!mutable || !plannable(study.raw)) return '';
+  if (!mutable) {
+    if (!state?.sample || !state.plan || !list(study?.raw?.demo_plans).includes(state.plan)) return '';
+    return panel(title(),html`
+      <div class="toolbar-row">
+        <strong>${tr('Requests per task','每种任务的请求数')}</strong>
+        <div class="actions">${study.raw.demo_plans.map(({options:{requests:n}})=>html`
+          <button type="button" data-act="demo-volume" data-id="${n}" aria-pressed="${state.plan.options.requests===n}"
+            class="${state.plan.options.requests===n?'primary':''}">${integer(n)}</button>`)}</div>
+      </div>
+      ${results(state.plan,paginate)}`,
+      tr('Three saved plans from 24 Apple M2 pairs. OFF starts warm. Switch counts to replay the estimates. No inference runs here.',
+         '以下三个规划由 Apple M2 的 24 对实测记录生成。关闭组已预热。切换条数查看估算，回放不启动模型。'));
+  }
+  if (!plannable(study.raw)) return '';
   const draft=state.planDraft ?? {requests:100,start:'off'};
   const limit=(key,title)=>field(title,html`<input name="${key}" type="number" min="0" max="86400000" step="any"
     placeholder="${tr('Optional','可选')}" value="${draft[key]}">`);

@@ -2,15 +2,25 @@
 
 [How to read the results](../../PERF.md) · [Methods](../lab-methods.md) · [简体中文](#复核实测数据)
 
-Five Windows exports are embedded in the Rust executable and served by the public site. The web page loads one study at a time. No local inference service or remote charts are required to inspect a result.
+One Apple M2 study and five Windows exports are embedded in the Rust executable and served by the public site. The web page loads one study at a time. No local inference service or remote charts are required to inspect a result.
 
 | Study | Interactive | Request data |
 | --- | --- | --- |
+| Apple M2, Qwen3 1.7B, 4 tasks, 6 pairs each | [Replay 1, 20 and 100 requests](https://felixjiashengfu.github.io/ollama-hud/#planner) | [JSON](m2-planner.json) |
 | Qwen3 8B, 18 workloads, 6 alternating pairs each | [Acceptance and wall speedup](https://felixjiashengfu.github.io/ollama-hud/#research) | [JSON](rtx2080-ab.json) · [CSV](rtx2080-ab.csv) |
 | Qwen3 8B, fixed JSON task at 4 input lengths, 6 pairs each | [Input sweep](https://felixjiashengfu.github.io/ollama-hud/#prefill) | [JSON](rtx2080-input.json) · [CSV](rtx2080-input.csv) |
 | Qwen3 8B, original and explicit plain-text prompts, 6 pairs each | [Check the formatting](https://felixjiashengfu.github.io/ollama-hud/#format) | [JSON](rtx2080-format.json) · [CSV](rtx2080-format.csv) |
 | Qwen3 8B, 8 edit fractions, 96 strictly correct outputs | [Controlled edits](https://felixjiashengfu.github.io/ollama-hud/#edits) | [JSON](rtx2080-edits.json) · [CSV](rtx2080-edits.csv) |
 | Qwen3 8B, native server, 48 slower pairs with all proposed tokens rejected | [Measured zero acceptance](https://felixjiashengfu.github.io/ollama-hud/#rejected) | [JSON](rtx2080-rejected.json) · [CSV](rtx2080-rejected.csv) |
+
+## Apple M2 planner study
+
+The 48 timed requests in [m2-planner.json](m2-planner.json) were measured with the pre-release collector carrying the 0.5.0 version string. The v0.6.0 planner computed the three snapshots in `demo_plans`. Each snapshot projects a different volume from those same pairs with OFF warm and no deadlines. The source contains synthetic prompts, output hashes and task checks. Response text was disabled, private runner ports were removed and local journal identifiers were replaced consistently. The Rust tests recompute the decisions from the raw pairs.
+
+```sh
+python3 tests/audit_lab.py docs/benchmarks/m2-planner.json --min-per-group 6
+ollama-hud lab --plan docs/benchmarks/m2-planner.json --requests 20
+```
 
 ## Download and verify
 
@@ -94,6 +104,8 @@ python tests/lab_figures.py --main docs/benchmarks/rtx2080-ab.json --by-size evi
 The original Apple M2 data remain in [m2-prefix.json](m2-prefix.json) and [m2-parallel.json](m2-parallel.json). They predate verified per-request attribution and have a different software and hardware scope.
 
 ## 复核实测数据
+
+[Apple M2 批次规划](m2-planner.json)保留 48 次计时请求、合成提示词、回答摘要和校验结果，未保存回答全文。采集时的开发版仍标记为 0.5.0。v0.6.0 读取相同配对，生成 1、20、100 条三份规划。已移除临时端口并统一替换本地记录标识。
 
 监控开销分三部分复核。代理实验只改变 HTTP 请求路径，后台采集实验只开关附加采集、广播与内存录制，追踪实验另测后端的逐轮日志。实验室的资源保护在所有推理测量过程中保持开启。空闲驻留实验比较 30 秒与 90 秒设置，在空闲 35 秒后检查模型是否仍加载。请串行运行，避免其他任务占用同一设备。
 
