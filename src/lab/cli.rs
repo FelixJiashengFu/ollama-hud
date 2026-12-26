@@ -1,4 +1,4 @@
-use super::{Config, Lab, export};
+use super::{Config, Lab, analysis::planner, export};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Args)]
-#[command(group(clap::ArgGroup::new("operation").required(true).args(["config","resume","export","catalog"])))]
+#[command(group(clap::ArgGroup::new("operation").required(true).args(["config","resume","export","catalog","plan"])))]
 pub struct LabArgs {
     /// JSON config, or an exported v1 experiment to rerun as a fresh study
     #[arg(long)]
@@ -18,6 +18,24 @@ pub struct LabArgs {
     /// Inspect a study without starting inference
     #[arg(long)]
     pub export: Option<String>,
+    /// Plan batches from an exported A/B study, offline. Never runs the model
+    #[arg(long, value_name = "STUDY.json", conflicts_with_all = ["models", "csv"])]
+    pub plan: Option<PathBuf>,
+    /// Requests per homogeneous batch (default 100, up to 1000000)
+    #[arg(long, requires = "plan")]
+    pub requests: Option<u32>,
+    /// Initial state, OFF already warm (default) or both arms cold
+    #[arg(long, requires = "plan", value_enum)]
+    pub start: Option<planner::Start>,
+    /// Maximum warm time to first visible text per request
+    #[arg(long, requires = "plan")]
+    pub ttft_ms: Option<f64>,
+    /// Maximum warm elapsed time per request
+    #[arg(long, requires = "plan")]
+    pub wall_ms: Option<f64>,
+    /// Emit only a fresh A/B config for a unique task in the plan
+    #[arg(long, requires = "plan", value_name = "WORKLOAD")]
+    pub retest: Option<String>,
     /// Print local capabilities and synthetic workloads
     #[arg(long)]
     pub catalog: bool,
@@ -44,6 +62,47 @@ pub async fn run_cli(mut args: LabArgs) -> Result<()> {
         args.output.is_none() || args.output != args.csv,
         "Use different JSON and CSV files"
     );
+    if let Some(path) = &args.plan {
+        let defaults = planner::Options::default();
+        let options = planner::Options {
+            requests: args.requests.unwrap_or(defaults.requests),
+            start: args.start.unwrap_or(defaults.start),
+            ttft_ms: args.ttft_ms,
+            wall_ms: args.wall_ms,
+        };
+        options.validate()?;
+        let file = File::open(path).context("Open A/B archive")?;
+        let limit = 64 * 1024 * 1024;
+        ensure!(file.metadata()?.len() <= limit, "Study exceeds 64 MiB");
+        let study = serde_json::from_reader(std::io::BufReader::new(std::io::Read::take(
+            file,
+            limit + 1,
+        )))?;
+        let plan = planner::plan(&study, &options)?;
+        let result = if let Some(workload) = &args.retest {
+            let groups = plan["groups"].as_array().context("Missing groups")?;
+            let mut found = groups.iter().filter(|g| g["workload"] == *workload);
+            let group = found.next().context("Workload not found")?;
+            ensure!(
+                found.next().is_none(),
+                "Multiple models or contexts match. Select a group in Research Lab."
+            );
+            ensure!(
+                group["retest_config"].is_object(),
+                "No valid retest configuration"
+            );
+            &group["retest_config"]
+        } else {
+            &plan
+        };
+        if let Some(path) = &args.output {
+            serde_json::to_writer_pretty(File::create_new(path)?, result)?;
+        } else {
+            serde_json::to_writer_pretty(std::io::stdout().lock(), result)?;
+            println!();
+        }
+        return Ok(());
+    }
     let root = args
         .data_dir
         .take()

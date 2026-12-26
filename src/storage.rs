@@ -334,16 +334,24 @@ impl FlightStore {
                     flights,
                     total_prompt_tokens: total_prompt,
                     total_decoded_tokens: total_decoded,
-                    avg_tg_rate: (tg_cnt > 0).then(|| tg_sum / tg_cnt as f64),
+                    avg_tg_rate: average(tg_sum, tg_cnt as f64),
                     peak_tg_rate: peak_tg,
-                    avg_pp_rate: (pp_cnt > 0).then(|| pp_sum / pp_cnt as f64),
-                    avg_ttft: (ttft_cnt > 0).then(|| ttft_sum / ttft_cnt as f64),
+                    avg_pp_rate: average(pp_sum, pp_cnt as f64),
+                    avg_ttft: average(ttft_sum, ttft_cnt as f64),
                     total_energy_j: total_energy,
-                    avg_efficiency: (eff_j > 0.0).then(|| eff_tok / eff_j),
+                    avg_efficiency: average(eff_tok, eff_j),
                     truncated_count,
                 }
             })
             .collect()
+    }
+}
+
+fn average(sum: f64, weight: f64) -> Option<f64> {
+    if weight > 0.0 {
+        Some(sum / weight)
+    } else {
+        None
     }
 }
 

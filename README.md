@@ -5,22 +5,56 @@
 [![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
 [![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Ollama HUD is a Rust dashboard for local [Ollama](https://ollama.com/) models. Watch loading, prompt processing and generation in the Web cockpit or terminal. Record a session, replay a slowdown and compare runs on the same hardware.
+**Profile local [Ollama](https://ollama.com/) inference and decide when speculative decoding pays off.** Watch a request as it runs, compare matched trials and check the answers before changing a setting. The Rust engine powers the desktop app, web cockpit, terminal and CLI.
 
-**[Desktop app](desktop/README.md)** · Play back a recording offline or connect to your local Ollama.
+**[Try Batch planner in your browser](https://felixjiashengfu.github.io/ollama-hud/#planner)** · [Download v0.6.0](#download-v060) · [Desktop setup](desktop/README.md) · [Quick start](#install-and-start)
 
-**[v0.5.0 release notes](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.5.0)** · [Explore measured pairs in your browser](https://felixjiashengfu.github.io/ollama-hud/#research) · [Research Lab guide](docs/research-lab.md) · [How measurements work](docs/lab-methods.md) · [Draft attribution](docs/draft-telemetry.md) · [Reproduction and results](PERF.md)
+![Ollama HUD 0.6.0 in use on Apple M2. For 100 requests, the planner recommends drafting for text correction and retesting three other workloads.](docs/views/planner-en.png)
 
-## Download v0.5.0
+## Should you switch for the next batch?
+
+On an Apple M2, Qwen3 1.7B corrected two typos in all twelve attempts. Drafting saved a median **141 ms per request**. Starting and warming the drafting engine took **1.66 s**. With the baseline already warm, the same measurements lead to three different decisions.
+
+| Consecutive requests | Estimated net saving | Decision | Why |
+| ---: | ---: | --- | --- |
+| 1 | −1.52 s | Keep off | Setup costs more than the request saves. |
+| 20 | +1.16 s | Retest | The median clears setup, but the most conservative estimate falls short. |
+| 100 | +12.44 s | Enable | Even the smallest saving covers the highest setup cost over this batch. |
+
+**The fastest edit failed its check.** Markdown editing ran 2.08× faster by the median paired wall-time ratio. None of the twelve answers passed the full-text validator. The planner withholds a setting recommendation for that task.
+
+The table projects three batch sizes from **six measured OFF/ON pairs** for one fixed correction prompt. Each arm used two warmups, a 1,024-token context and a 128-token output cap. Estimates exclude shutdown, queueing and other overhead. The [M2 study](docs/benchmarks/m2-planner.json) uses the native llama-server bundled with Ollama 0.40.21. [Read the method](docs/batch-planner.md).
+
+<details>
+<summary><strong>Inspect the break-even calculation and prepare a retest</strong></summary>
+
+In **Research Lab → Advisor → Batch planner**, enter your request count and optional first-text and wall-time limits. Choose **Review & retest** to see the setup cost and output checks. The median estimate breaks even at 12 requests. Using the smallest measured saving and highest setup time raises that to 35. With a matching local model, **Open in editor** prepares a fresh A/B experiment. You decide when to start it.
+
+<img src="docs/views/planner-detail-en.png" width="660" alt="Measured setup cost, twelve-request median and thirty-five-request conservative thresholds, output checks and retest controls">
+
+</details>
+
+The [browser replay](https://felixjiashengfu.github.io/ollama-hud/#planner) switches between three recorded plans. Calculate any batch size locally from an exported study, even with no model running.
+
+```sh
+ollama-hud lab --plan docs/benchmarks/m2-planner.json --requests 100
+ollama-hud lab --plan docs/benchmarks/m2-planner.json --retest correction --output retest.json
+```
+
+## Download v0.6.0
 
 | Platform | Desktop app | CLI |
 | --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-win32-x64.zip) | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-pc-windows-msvc.zip) |
-| macOS Apple Silicon | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-arm64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-aarch64-apple-darwin.tar.gz) |
-| macOS Intel | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-darwin-x64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-apple-darwin.tar.gz) |
-| Linux x64 | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-desktop-0.5.0-linux-x64.tar.gz) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/ollama-hud-x86_64-unknown-linux-gnu.tar.gz) |
+| Windows x64 | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-win32-x64.zip) | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-x86_64-pc-windows-msvc.zip) |
+| macOS Apple Silicon | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-darwin-arm64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [ZIP](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-darwin-x64.zip) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-x86_64-apple-darwin.tar.gz) |
+| Linux x64 | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-desktop-0.6.0-linux-x64.tar.gz) | [tar.gz](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-x86_64-unknown-linux-gnu.tar.gz) |
 
-[SHA-256 checksums for all packages](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/SHA256SUMS.txt).
+[SHA-256 checksums for all packages](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/SHA256SUMS.txt).
+
+Downloads include recorded examples. Desktop opens offline replay immediately. Live inference needs a local Ollama installation and model weights.
+
+**[v0.6.0 release notes](https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.6.0)** · [Explore measured pairs in your browser](https://felixjiashengfu.github.io/ollama-hud/#research) · [Research Lab guide](docs/research-lab.md) · [How measurements work](docs/lab-methods.md) · [Draft attribution](docs/draft-telemetry.md) · [Reproduction and results](PERF.md)
 
 ## When does N-gram drafting help?
 

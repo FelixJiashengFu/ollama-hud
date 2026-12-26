@@ -11,6 +11,7 @@ import {models,context,stress,energy,diagnostics,kvEstimate} from '../web/lab/vi
 import {editor,template,issues,requestCount,progress,tuning,regression,history,combineBar,historyRows,launchPreview} from '../web/lab/studio.mjs';
 import {csv,comparisonCsv,report,exportDialog} from '../web/lab/export.mjs';
 import {studyNavigation} from '../web/lab/app.mjs';
+import {plannable,planOptions,planDetail,batchPlanner} from '../web/lab/planner.mjs';
 
 const data=JSON.parse(readFileSync(new URL('../docs/benchmarks/rtx2080-ab.json',import.meta.url)));
 const example=normalize(data);
@@ -385,6 +386,15 @@ test('only recognized fragments resolve and history restores local selections wi
   assert.equal(nav.resolve([profile],profile.id),'~format');
   location.hash='#edits';
   assert.equal(nav.resolve([profile],profile.id),'~edits');
+  location.hash='#planner';
+  const ready={...profile,progress:{done:12,total:12}};
+  assert.equal(nav.resolve([{...ready,id:'unfinished',status:'running'},ready],null),ready.id);
+  assert.equal(nav.resolve([],null),'~planner');
+  nav.remember(ready.id,'link');
+  assert.equal(location.hash,'#planner');
+  assert.doesNotMatch(JSON.stringify(history.state),/private-study-id/);
+  nav.remember(null,'close');
+  assert.equal(location.hash,'');
   for (const hash of ['#cancel','#new','#prefill?start=1','#format?run=1','#research/../api/lab','#private-study-id']) {
     location.hash=hash;
     assert.equal(nav.resolve([profile],null),undefined);
@@ -641,4 +651,39 @@ test('policy timing is labeled separately from verified work and counts unconfir
   assert.match(view,/Constraints and consistency/);
   assert.match(view,/Uncertain outputs/);
   assert.match(view,/including failed checks or capped answers/);
+});
+
+test('batch planning only uses one finished local A/B study and explicit, positive limits',()=>{
+  assert(plannable(data));
+  assert(plannable({...data,status:'imported',source_status:'completed'}));
+  for (const change of [{mode:'tune'},{status:'running'},{source_ids:['a','b']},{source_format:'perf_spec_v0.4'},
+    {status:'imported',source_status:'interrupted'},{coverage:{schedule_complete:false}}]) {
+    assert.equal(plannable({...data,...change}),false);
+  }
+  const fields={requests:'100',start:'off',ttft_ms:'',wall_ms:'124.5'};
+  assert.deepEqual(planOptions(fields),{requests:100,start:'off',wall_ms:124.5});
+  for (const ttft_ms of ['0','-1','86400001','NaN']) assert.throws(()=>planOptions({...fields,ttft_ms}));
+  assert.equal(batchPlanner({study:example,state:{},mutable:false}),'');
+});
+
+test('batch results stay scoped to the full study, escape text and preserve config indices after sorting',()=>{
+  const g={decision:'on',model:'<model>',workload:'json',ctx:2048,n:6,reason:{en:'<test>',zh:'<测试>'},
+    off:{passed:0,total:6,unknown:2},on:{passed:6,total:6,unknown:0},
+    retest_config:{max_tokens:256,parallel:1,repeats:6,warmups:2,cache:'cold'},net_saved_ms:3};
+  const state={plan:{groups:[{...g,decision:'retest'},g]}};
+  for (const lang of ['en','zh']) {
+    preferences(lang,false);
+    const view=String(advisor({study:select(example,{workload:'absent'}),state,mutable:true}));
+    assert.match(view,lang==='en'?/Batch planner/:/批次规划/);
+    assert.match(view,lang==='en'?/&lt;test&gt;/:/&lt;测试&gt;/);
+    assert.match(view,/0\/6 · 6\/6/);
+    assert.match(view,/data-act="plan-detail" data-id="1".*data-act="plan-detail" data-id="0"/s);
+    const detail=String(planDetail(g,1,false,{max_tokens:128,cache:'warm'}));
+    assert.match(detail,/128 → <b class="accent">256<\/b>/);
+    assert.match(detail,lang==='en'?/Prime prompt →/:/预填充相同提示 →/);
+    assert.doesNotMatch(view+detail,/<model>|NaN|undefined|data-act="plan-retest"/);
+    assert.match(detail,/data-act="save-retest" data-id="1"/);
+    assert.match(String(planDetail(g,1,true)),/data-act="plan-retest" data-id="1"/);
+  }
+  preferences('en',false);
 });

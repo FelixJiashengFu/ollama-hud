@@ -3648,6 +3648,7 @@ setLayout(savedPreference('layout'));
 applyLanguage(lang);
 // A shareable fragment only opens a view. It cannot enqueue a benchmark.
 function openResearchLink() {
+  if (location.hash==='#planner') { void openLab('advisor', null, true); return; }
   if (['#research', '#prefill', '#format', '#edits', '#rejected'].includes(location.hash) ||
       $('#lab-dialog').open || $('#lab-btn').disabled) void openLab('speculation', null, true);
 }

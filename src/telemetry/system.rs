@@ -275,7 +275,7 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                 };
 
                 let total_mem = sys.total_memory();
-                let avail_mem = sys.available_memory();
+                let avail_mem = available_bytes(&sys);
                 let total_swap = sys.total_swap();
                 let used_swap = sys.used_swap();
                 let mem_load = extra.mem_load.unwrap_or_else(|| {
@@ -578,6 +578,99 @@ impl PlatformExtras {
             pdh.collect(out);
         }
     }
+}
+
+/// Both the cockpit and Lab use the same headroom estimate. On macOS,
+/// sysinfo 0.33 subtracts the compressor from free + inactive + purgeable,
+/// which can report zero even when GiB of cache can be reclaimed. Use the
+/// free + inactive convention from psutil. This is *not* a pressure signal.
+/// https://github.com/giampaolo/psutil/blob/master/psutil/_psosx.py
+pub(crate) fn available_bytes(sys: &sysinfo::System) -> u64 {
+    #[cfg(target_os = "macos")]
+    if let Some(bytes) = mac_available_bytes().filter(|n| *n <= sys.total_memory()) {
+        return bytes;
+    }
+    sys.available_memory()
+}
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // libc exposes the same Mach bindings used by sysinfo.
+fn mac_available_bytes() -> Option<u64> {
+    // Keep a single host send right for the lifetime of this process.
+    static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
+    // SAFETY: all fields are integers, the out pointer and count describe one
+    // vm_statistics64 struct in Mach integer units. Read only after success.
+    unsafe {
+        let host = *HOST.get_or_init(|| libc::mach_host_self());
+        let mut stats: libc::vm_statistics64 = std::mem::zeroed();
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        let rc = libc::host_statistics64(
+            host,
+            libc::HOST_VM_INFO64,
+            std::ptr::addr_of_mut!(stats).cast(),
+            &mut count,
+        );
+        if rc != libc::KERN_SUCCESS {
+            return None;
+        }
+        let size = u64::try_from(libc::sysconf(libc::_SC_PAGESIZE)).ok()?;
+        vm_headroom(&stats, count, size)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn vm_headroom(stats: &libc::vm_statistics64, count: u32, page_size: u64) -> Option<u64> {
+    // XNU can return an earlier revision of the structure. The reported count
+    // is in integer_t words. Only read fields covered by that revision.
+    // https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/host.c
+    let required =
+        std::mem::offset_of!(libc::vm_statistics64, inactive_count) + size_of::<libc::natural_t>();
+    if page_size == 0
+        || count > libc::HOST_VM_INFO64_COUNT
+        || count as usize * size_of::<libc::integer_t>() < required
+    {
+        return None;
+    }
+    // free_count already includes speculative pages.
+    (u64::from(stats.free_count) + u64::from(stats.inactive_count)).checked_mul(page_size)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mach_headroom_accepts_older_revisions_and_rejects_truncation() {
+    // SAFETY: a zero-initialized Mach VM statistics record contains integers only.
+    let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    stats.free_count = 120;
+    stats.inactive_count = 380;
+    stats.compressor_page_count = 600;
+    for words in [
+        3,
+        libc::HOST_VM_INFO64_COUNT - 2,
+        libc::HOST_VM_INFO64_COUNT,
+    ] {
+        assert_eq!(vm_headroom(&stats, words, 16384), Some(500 * 16384));
+    }
+    assert_eq!(vm_headroom(&stats, 2, 16384), None);
+    assert_eq!(
+        vm_headroom(&stats, libc::HOST_VM_INFO64_COUNT + 1, 16384),
+        None
+    );
+    assert_eq!(vm_headroom(&stats, 3, 0), None);
+    assert_eq!(vm_headroom(&stats, 3, u64::MAX), None);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mach_available_memory_fits_physical_ram() {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    assert!(sys.total_memory() > 0);
+    // Some VMs withhold Mach counters entirely. The collector must then use
+    // the sysinfo fallback, keeping the same admission and pressure limits.
+    if let Some(bytes) = mac_available_bytes() {
+        assert!(bytes <= sys.total_memory());
+    }
+    assert!(available_bytes(&sys) <= sys.total_memory());
 }
 
 #[cfg(test)]

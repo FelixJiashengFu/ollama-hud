@@ -593,7 +593,7 @@ fn only_completed_studies_unlock_tuning_actions() {
     }
 }
 
-fn validate_import<'a>(archive: &'a Value, c: &Config) -> Result<&'a [Value]> {
+pub(super) fn validate_import<'a>(archive: &'a Value, c: &Config) -> Result<&'a [Value]> {
     ensure!(
         archive.get("source_ids").is_none(),
         "Import each original experiment separately"

@@ -231,6 +231,7 @@ async fn replay_and_lan_do_not_allow_local_history_or_engine_writes() {
 async fn published_controls_are_read_only_and_embedded_in_the_binary() {
     let (_dir, app) = router(true);
     for (path, count) in [
+        ("/docs/benchmarks/m2-planner.json", 24),
         ("/docs/benchmarks/rtx2080-input.json", 24),
         ("/docs/benchmarks/rtx2080-format.json", 24),
         ("/docs/benchmarks/rtx2080-edits.json", 48),
@@ -271,6 +272,7 @@ async fn embedded_modules_do_not_depend_on_runtime_files() {
         "studio.mjs",
         "export.mjs",
         "analytics.mjs",
+        "planner.mjs",
         "inspect.mjs",
         "ui.mjs",
         "data.mjs",
@@ -376,4 +378,102 @@ async fn combining_disjoint_record_sets_is_transient_and_provenance_preserving()
         400,
     )
     .await;
+}
+
+#[tokio::test]
+async fn planner_shares_local_guards_and_never_enqueues_work() {
+    let (_dir, app) = router(false);
+    for bad in [
+        json!({}),
+        json!({"id":"invalid","example":"ab"}),
+        json!({"example":"missing"}),
+        json!({"example":"ab","requests":0}),
+        json!({"example":"ab","requests":1000001}),
+        json!({"example":"ab","wall_ms":-2}),
+        json!({"example":"ab","ttft_ms":0}),
+        json!({"example":"ab","start":"auto"}),
+        json!({"example":"ab","config":{}}),
+    ] {
+        request(&app, "/plan", Some(bad), 400).await;
+    }
+    for name in ["ab", "edits", "rejected", "format", "input"] {
+        let v = request(
+            &app,
+            "/plan",
+            Some(json!({"example":name,"requests":250})),
+            200,
+        )
+        .await;
+        assert_eq!(v["options"]["requests"], 250);
+        let groups = v["groups"].as_array().unwrap();
+        assert!(!groups.is_empty());
+        if name == "rejected" {
+            assert!(groups.iter().all(|g| g["decision"] == "retest"));
+        } else {
+            assert!(groups.iter().any(|g| g["decision"] == "on"), "{name}");
+        }
+    }
+    assert_eq!(request(&app, "/experiments", None, 200).await, json!([]));
+    let study = request(&app, "/import", Some(example()), 201).await;
+    let v = request(&app, "/plan", Some(json!({"id":study["id"]})), 200).await;
+    assert_eq!(v["groups"][0]["decision"], "retest");
+    assert_eq!(v["groups"][0]["retest_config"]["repeats"], 6);
+    assert_eq!(
+        request(&app, "/experiments", None, 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let (_replay, replay) = router(true);
+    request(&replay, "/plan", Some(json!({"example":"ab"})), 409).await;
+}
+
+#[tokio::test]
+async fn public_m2_plans_match_recomputation_from_measured_rows() {
+    let (_dir, app) = router(false);
+    let example: Value =
+        serde_json::from_str(include_str!("../docs/benchmarks/m2-planner.json")).unwrap();
+    let plans = example["demo_plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 3);
+    for (recorded, (n, choice)) in plans.iter().zip([(1, "off"), (20, "retest"), (100, "on")]) {
+        let current = request(
+            &app,
+            "/plan",
+            Some(json!({"example":"m2","requests":n})),
+            200,
+        )
+        .await;
+        assert_eq!(current["options"], recorded["options"]);
+        assert_eq!(current["groups"].as_array().unwrap().len(), 4);
+        for (actual, saved) in current["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(recorded["groups"].as_array().unwrap())
+        {
+            for key in [
+                "workload",
+                "n",
+                "decision",
+                "break_even_requests",
+                "conservative_requests",
+                "retest_config",
+            ] {
+                assert_eq!(actual[key], saved[key], "{key} for {n}");
+            }
+            if actual["workload"] == "correction" {
+                assert_eq!(actual["decision"], choice);
+                assert!(
+                    (actual["net_saved_ms"].as_f64().unwrap()
+                        - saved["net_saved_ms"].as_f64().unwrap())
+                    .abs()
+                        < 1e-6
+                );
+            } else {
+                assert_eq!(actual["decision"], "retest");
+            }
+        }
+    }
 }

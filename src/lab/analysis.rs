@@ -9,6 +9,7 @@ mod diagnostics;
 mod edits;
 mod groups;
 mod pairing;
+pub(super) mod planner;
 mod regression;
 pub(crate) mod stats;
 

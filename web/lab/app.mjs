@@ -4,19 +4,20 @@ import {html,tr,label,preferences,button,tool,icon,select,empty,note,kv,rawBlock
 import {api,pathFor,normalize,select as filtered,active,changing,unique,asRecord,list,combined,comparisonIds,landing,initialSource} from './data.mjs';
 import {registry,Charts,frame} from './charts.mjs';
 import {speculation,advisor,draftView,pairDetails} from './analytics.mjs';
+import {plannable,planOptions,planDetail} from './planner.mjs';
 import {requests,quality,live,recordDetails,timeline} from './inspect.mjs';
 import {models,context,energy,stress,diagnostics,groupDetails} from './views.mjs';
 import {template,ready,progress,history,historyRows,combineBar,sources,editForm,editor,readConfig,launchPreview,issues,tuning,regression} from './studio.mjs';
 import {download,saveJson,saveChart,csv,comparisonCsv,report,exportDialog} from './export.mjs';
 
 const SAMPLE='~published';
+const M2='~planner';
 const INPUTS='~inputs';
 const FORMAT='~format';
 const EDITS='~edits';
 const REJECTED='~rejected';
-const published=new Map([[SAMPLE,'rtx2080-ab.json'],[INPUTS,'rtx2080-input.json'],
-  [FORMAT,'rtx2080-format.json'],[EDITS,'rtx2080-edits.json'],[REJECTED,'rtx2080-rejected.json']]);
-const fragments=new Map([[SAMPLE,'#research'],[INPUTS,'#prefill'],[FORMAT,'#format'],
+const published=new Map([[SAMPLE,'ab'],[M2,'m2'],[INPUTS,'input'],[FORMAT,'format'],[EDITS,'edits'],[REJECTED,'rejected']]);
+const fragments=new Map([[SAMPLE,'#research'],[M2,'#planner'],[INPUTS,'#prefill'],[FORMAT,'#format'],
   [EDITS,'#edits'],[REJECTED,'#rejected']]);
 // Only these public fragments are links. A browser entry stores an opaque
 // page-local token, never an experiment ID, prompt, setting, or path to fetch.
@@ -32,6 +33,10 @@ export function studyNavigation(browser) {
   function resolve(headers,previous) {
     const saved=current();
     if (saved && (published.has(saved) || headers.some(h=>h.id===saved))) return saved;
+    if (location.hash==='#planner') {
+      const matches=h=>plannable(h) && h.coverage?.valid_pairs!==0;
+      return headers.find(h=>h.id===previous && matches(h))?.id ?? headers.find(matches)?.id ?? M2;
+    }
     if (location.hash==='#research') return initialSource(headers,previous,'speculation',SAMPLE);
     for (const [id,hash] of fragments) if (location.hash===hash) return id;
     return location.hash===''?null:undefined;
@@ -39,7 +44,7 @@ export function studyNavigation(browser) {
   function remember(id,how='select') {
     if (location.hash && ![...fragments.values()].includes(location.hash)) return;
     const before=current();
-    const hash=how==='auxiliary'?'':fragments.get(id) ??
+    const hash=how==='auxiliary'?'':id && how==='link' && location.hash==='#planner'?'#planner':fragments.get(id) ??
       (id && how==='link' && location.hash==='#research'?'#research':'');
     if (before===id && hash===location.hash) return;
     const push=how==='select' && (published.has(id) || published.has(before));
@@ -178,6 +183,7 @@ class Workspace {
       this.restoreFocus=null;
       this.state.liveRows=[];
       this.state.comparison=null;
+      this.state.plan=this.state.planDraft=null;
       this.navigation.remember(null,'close');
       this.following=null;
       this.loading=false;
@@ -260,13 +266,14 @@ class Workspace {
       return;
     }
     if (!id) { this.options.dialog.close(); return; }
+    const page=location.hash==='#planner'?'advisor':'speculation';
     if (!this.loading && this.source===id) {
-      if (location.hash && this.state.page!=='speculation') this.page('speculation');
+      if (location.hash && this.state.page!==page) this.page(page);
       this.navigation.remember(id,'link');
       return;
     }
     this.following=id;
-    try { await this.choose(id,published.has(id)?'speculation':undefined,'link'); }
+    try { await this.choose(id,page==='advisor'||published.has(id)?page:undefined,'link'); }
     finally { if (this.following===id) this.following=null; }
   }
   async choose(id,requested,how='select') {
@@ -278,7 +285,8 @@ class Workspace {
       let result;
       if (published.has(id)) {
         if (this.example?.key!==id) {
-          const response=await fetch(new URL('../../docs/benchmarks/'+published.get(id),import.meta.url),
+          const filename=id===M2?'m2-planner':'rtx2080-'+published.get(id);
+          const response=await fetch(new URL('../../docs/benchmarks/'+filename+'.json',import.meta.url),
             {signal:this.signal(),mode:'same-origin',redirect:'error'});
           if (!response.ok) throw Error(tr('Published example unavailable','已发布实例不可用')+' · HTTP '+response.status);
           const data=normalize(await response.json());
@@ -294,9 +302,13 @@ class Workspace {
       this.state.sample=published.has(id);
       this.state.publishedId=this.state.sample?id:null;
       if (changed) {
-        Object.assign(this.state,{filters:{},recordPage:0,timeA:null,timeB:null,comparison:null});
+        Object.assign(this.state,{filters:{},recordPage:0,timeA:null,timeB:null,comparison:null,plan:null,planDraft:null});
       }
-      this.page(requested ?? landing(result.raw));
+      // Only this fixed public fixture contains recorded CLI plans.
+      // Never apply a cached plan from a local journal or an import.
+      if (id===M2 && !this.mutable && !this.state.plan)
+        this.state.plan=list(result.raw.demo_plans).find(p=>p.options.requests===100);
+      this.page(requested ?? (id===M2?'advisor':landing(result.raw)));
       if (location.href===startedAt) this.navigation.remember(id,how);
     } catch (error) {
       if (serial!==this.serial) return;
@@ -319,6 +331,7 @@ class Workspace {
     const s=this.state;
     const items=this.headers.map(h=>[h.id,(h.favorite?'★ ':'')+h.name+' · '+label(h.status)]);
     items.push([SAMPLE,tr('Published example · RTX 2080','已发布实例 · RTX 2080')]);
+    items.push([M2,tr('Batch planner · Apple M2','批次规划 · Apple M2')]);
     items.push([INPUTS,tr('Published · Input length vs. speedup','已发布实例 · 输入长度与加速比')]);
     items.push([FORMAT,tr('Plain text · 24 pairs','纯文本对照 · 24 对')]);
     items.push([EDITS,tr('Edit sweep · 48 pairs','八档修改比例 · 48 对')]);
@@ -448,6 +461,11 @@ class Workspace {
     }
   }
   input(input) {
+    if (input.form?.id==='batch-planner') {
+      this.state.planDraft=Object.fromEntries(new FormData(input.form));
+      this.state.plan=null;
+      this.find('[data-plan-result]').replaceChildren();
+    }
     if (input.form?.id==='comparison') {
       const warning=this.find('[data-pending-comparison]');
       const result=this.state.comparison ?? this.study?.raw.regression;
@@ -620,6 +638,27 @@ class Workspace {
       const metadata=Object.fromEntries(new FormData(form));
       metadata.threshold_pct=Number(metadata.threshold_pct);
       await this.control(form.dataset.id,'edit',metadata);
+    } else if (form.id==='batch-planner') {
+      if (!this.mutable || this.writing || !plannable(this.study?.raw)) return;
+      const s=this.state,serial=this.serial;
+      const source=s.sample?{example:published.get(s.publishedId)}:{id:this.study.raw.id};
+      const fields=s.planDraft=Object.fromEntries(new FormData(form));
+      const body={...source,...planOptions(fields)};
+      const submit=form.querySelector('button');
+      submit.disabled=true;
+      submit.textContent=tr('Calculating…','计算中…');
+      this.find('.notice').hidden=true;
+      try {
+        const plan=await this.post('/plan',body);
+        // Discard a response if the user edited an input while it was in flight.
+        if (!plan || serial!==this.serial || fields!==s.planDraft) return;
+        if (!Array.isArray(plan.groups)) throw Error(tr('Invalid planning result.','规划结果无效。'));
+        s.plan=plan;
+        if (s.page==='advisor') this.keepFocus('#batch-planner button');
+      } finally {
+        submit.disabled=false;
+        submit.textContent=tr('Calculate','计算规划');
+      }
     } else if (form.id==='comparison') {
       const body=Object.fromEntries(new FormData(form));
       if (body.baseline===body.candidate) throw Error(tr('Select two different experiments.','请选择两个不同的实验。'));
@@ -703,6 +742,7 @@ class Workspace {
     const result=await api(pathFor(current.id),undefined,this.signal());
     if (generation!==this.generation || serial!==this.serial || this.find('.detail').open) return;
     this.study=normalize(result);
+    this.state.plan=null;
     this.lastRead=performance.now();
     this.render();
   }
@@ -741,7 +781,7 @@ async copy(text) {
         if (!combined(raw)) throw Error(tr('Missing comparison sources.','对比结果缺少源实验。'));
         ++this.serial;
         this.study=normalize(raw);
-        Object.assign(s,{sample:false,filters:{},recordPage:0,timeA:null,timeB:null,comparison:null});
+        Object.assign(s,{sample:false,filters:{},recordPage:0,timeA:null,timeB:null,comparison:null,plan:null,planDraft:null});
         this.navigation.remember(null,'restore');
         this.page('models');
         break;
@@ -887,6 +927,27 @@ async copy(text) {
       case 'template':s.editor=template(this.caps,this.options.model,id);this.page('new');break;
       case 'trial':this.detail(tr('Trial measurements','试验实测'),html`<pre>${JSON.stringify(e.tuning.candidates[+id],null,2)}</pre>`);break;
       case 'recommendation':if (e.tuning.verified) saveJson(e.tuning.recommended,'recommended');break;
+      case 'demo-volume':{
+        if (this.mutable || !s.sample || s.publishedId!==M2) break;
+        const choice=list(e.demo_plans).find(p=>String(p.options.requests)===id);
+        if (choice) {
+          s.plan=choice;
+          this.keepFocus('[data-act="demo-volume"][data-id="'+id+'"]');
+        }
+        break;
+      }
+      case 'save-plan':if (s.plan) saveJson(s.plan,'ollama-hud-plan');break;
+      case 'plan-detail':case 'plan-retest':case 'save-retest':{
+        const group=s.plan?.groups[+id];
+        if (!group) break;
+        const c=group.retest_config;
+        const available=c && this.canRun && !issues(c,this.caps).length &&
+          this.caps.models.some(m=>m.name===group.model && m.digest===group.digest);
+        if (action==='plan-detail') this.detail(tr('Batch estimate','批次估算'),planDetail(group,id,available,e.config));
+        if (action==='save-retest' && c) saveJson(c,'ollama-hud-retest');
+        if (action==='plan-retest' && available) this.configure(c);
+        break;
+      }
       case 'copy-recommendation':if (e.tuning.verified) await this.copy(e.tuning.command);break;
       case 'apply-tuning':if (e.tuning.verified) this.configure(e.tuning.recommended);break;
       case 'comparison-json':case 'comparison-csv':{

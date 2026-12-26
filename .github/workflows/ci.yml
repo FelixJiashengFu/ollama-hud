@@ -31,6 +31,7 @@ jobs:
           python3 tests/audit_lab.py docs/benchmarks/rtx2080-format.json --min-per-group 6 --with-csv
           python3 tests/audit_lab.py docs/benchmarks/rtx2080-edits.json --min-per-group 6 --with-csv
           python3 tests/audit_lab.py docs/benchmarks/rtx2080-rejected.json --min-per-group 6 --with-csv
+          python3 tests/audit_lab.py docs/benchmarks/m2-planner.json --min-per-group 6
           python3 tests/verify_evidence.py
       - name: Offline chart, i18n and export unit tests
         run: node --test tests/lab.mjs
@@ -73,6 +74,10 @@ jobs:
 
       - name: Release build
         run: cargo build --locked --release
+
+      - name: Recompute batch decisions from recorded A/B studies
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 tests/audit_planner.py ./target/release/ollama-hud
 
       - name: Smoke test replay-info (Unix)
         if: runner.os != 'Windows'

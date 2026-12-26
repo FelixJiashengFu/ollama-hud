@@ -52,7 +52,7 @@ jobs:
         run: |
           mkdir -p dist/tests
           cp tests/perf_*.py dist/tests/
-          cp tests/run_lab_matrix.py tests/audit_lab.py tests/lab_summary.py tests/lab_figures.py tests/verify_evidence.py dist/tests/
+          cp tests/run_lab_matrix.py tests/audit_lab.py tests/audit_planner.py tests/lab_summary.py tests/lab_figures.py tests/verify_evidence.py dist/tests/
           cp target/${{ matrix.target }}/release/${{ matrix.bin }} dist/
           cp start-cockpit.sh PERF.md README.md README.zh-CN.md LICENSE dist/
           cp -r demo docs dist/
@@ -64,7 +64,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/tests | Out-Null
           Copy-Item tests/perf_*.py dist/tests/
-          Copy-Item tests/run_lab_matrix.py, tests/audit_lab.py, tests/lab_summary.py, tests/lab_figures.py, tests/verify_evidence.py dist/tests/
+          Copy-Item tests/run_lab_matrix.py, tests/audit_lab.py, tests/audit_planner.py, tests/lab_summary.py, tests/lab_figures.py, tests/verify_evidence.py dist/tests/
           Copy-Item target/${{ matrix.target }}/release/${{ matrix.bin }} dist/
           Copy-Item Start-Cockpit.cmd, Start-Replay.cmd, PERF.md, README.md, README.zh-CN.md, LICENSE dist/
           Copy-Item demo, docs dist/ -Recurse
