@@ -75,7 +75,7 @@ pub async fn hardware() -> Value {
     info["os"] = json!(System::long_os_version().unwrap_or_else(|| std::env::consts::OS.into()));
     info["driver"] = gpu["driver"].clone();
     info["nvidia_boards"] = gpu["count"].clone();
-    info["available_mib"] = json!(sys.available_memory() / 1048576);
+    info["available_mib"] = json!(crate::telemetry::system::available_bytes(&sys) / 1048576);
     info["gpu_used_mib"] = gpu["gpu_mib"].clone();
     info["swap_mib"] = json!(platform::swap(&sys));
     info["memory_pressure"] = json!(platform::pressure());
@@ -307,7 +307,7 @@ async fn host_loop(data: Shared) {
                 d.runner = runner;
             }
         }
-        let available = sys.available_memory() as f64 / MIB;
+        let available = crate::telemetry::system::available_bytes(&sys) as f64 / MIB;
         let swap = platform::swap(&sys);
         if last_check.is_none_or(|t: Instant| t.elapsed() > Duration::from_secs(4)) {
             last_thermal = platform::thermal().await;
@@ -430,7 +430,7 @@ impl Sensors {
     pub fn check_load(&self, model: &Value, c: &super::Config, ctx: u32, hw: &Value) -> Result<()> {
         let mut sys = System::new();
         sys.refresh_memory();
-        let available = sys.available_memory() / 1048576;
+        let available = crate::telemetry::system::available_bytes(&sys) / 1048576;
         let d = self.data.lock().unwrap();
         let free_vram = d
             .gpu

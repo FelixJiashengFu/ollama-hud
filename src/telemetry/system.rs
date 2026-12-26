@@ -275,7 +275,7 @@ pub async fn run_system_collector(state: Arc<AppState>) {
                 };
 
                 let total_mem = sys.total_memory();
-                let avail_mem = sys.available_memory();
+                let avail_mem = available_bytes(&sys);
                 let total_swap = sys.total_swap();
                 let used_swap = sys.used_swap();
                 let mem_load = extra.mem_load.unwrap_or_else(|| {
@@ -578,6 +578,54 @@ impl PlatformExtras {
             pdh.collect(out);
         }
     }
+}
+
+/// Both the cockpit and Lab use the same headroom estimate. On macOS,
+/// sysinfo 0.33 subtracts the compressor from free + inactive + purgeable,
+/// which can report zero even when GiB of cache can be reclaimed. Use the
+/// free + inactive convention from psutil. This is *not* a pressure signal.
+/// https://github.com/giampaolo/psutil/blob/master/psutil/_psosx.py
+pub(crate) fn available_bytes(sys: &sysinfo::System) -> u64 {
+    #[cfg(target_os = "macos")]
+    if let Some(bytes) = mac_available_bytes().filter(|n| *n <= sys.total_memory()) {
+        return bytes;
+    }
+    sys.available_memory()
+}
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // libc exposes the same Mach bindings used by sysinfo.
+fn mac_available_bytes() -> Option<u64> {
+    // Keep a single host send right for the lifetime of this process.
+    static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
+    // SAFETY: all fields are integers, the out pointer and count describe one
+    // vm_statistics64 struct in Mach integer units. Read only after success.
+    unsafe {
+        let host = *HOST.get_or_init(|| libc::mach_host_self());
+        let mut stats: libc::vm_statistics64 = std::mem::zeroed();
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        let rc = libc::host_statistics64(
+            host,
+            libc::HOST_VM_INFO64,
+            std::ptr::addr_of_mut!(stats).cast(),
+            &mut count,
+        );
+        if rc != libc::KERN_SUCCESS || count != libc::HOST_VM_INFO64_COUNT {
+            return None;
+        }
+        let size = u64::try_from(libc::sysconf(libc::_SC_PAGESIZE)).ok()?;
+        // XNU includes speculative pages in free_count already.
+        // https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_statistics.h
+        (u64::from(stats.free_count) + u64::from(stats.inactive_count)).checked_mul(size)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mach_available_memory_fits_physical_ram() {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    assert!(mac_available_bytes().unwrap() <= sys.total_memory());
 }
 
 #[cfg(test)]
