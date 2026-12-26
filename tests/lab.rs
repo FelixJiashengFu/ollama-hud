@@ -271,6 +271,7 @@ async fn embedded_modules_do_not_depend_on_runtime_files() {
         "studio.mjs",
         "export.mjs",
         "analytics.mjs",
+        "planner.mjs",
         "inspect.mjs",
         "ui.mjs",
         "data.mjs",
@@ -376,4 +377,54 @@ async fn combining_disjoint_record_sets_is_transient_and_provenance_preserving()
         400,
     )
     .await;
+}
+
+#[tokio::test]
+async fn planner_shares_local_guards_and_never_enqueues_work() {
+    let (_dir, app) = router(false);
+    for bad in [
+        json!({}),
+        json!({"id":"invalid","example":"ab"}),
+        json!({"example":"missing"}),
+        json!({"example":"ab","requests":0}),
+        json!({"example":"ab","requests":1000001}),
+        json!({"example":"ab","wall_ms":-2}),
+        json!({"example":"ab","ttft_ms":0}),
+        json!({"example":"ab","start":"auto"}),
+        json!({"example":"ab","config":{}}),
+    ] {
+        request(&app, "/plan", Some(bad), 400).await;
+    }
+    for name in ["ab", "edits", "rejected", "format", "input"] {
+        let v = request(
+            &app,
+            "/plan",
+            Some(json!({"example":name,"requests":250})),
+            200,
+        )
+        .await;
+        assert_eq!(v["options"]["requests"], 250);
+        let groups = v["groups"].as_array().unwrap();
+        assert!(!groups.is_empty());
+        if name == "rejected" {
+            assert!(groups.iter().all(|g| g["decision"] == "retest"));
+        } else {
+            assert!(groups.iter().any(|g| g["decision"] == "on"), "{name}");
+        }
+    }
+    assert_eq!(request(&app, "/experiments", None, 200).await, json!([]));
+    let study = request(&app, "/import", Some(example()), 201).await;
+    let v = request(&app, "/plan", Some(json!({"id":study["id"]})), 200).await;
+    assert_eq!(v["groups"][0]["decision"], "retest");
+    assert_eq!(v["groups"][0]["retest_config"]["repeats"], 6);
+    assert_eq!(
+        request(&app, "/experiments", None, 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let (_replay, replay) = router(true);
+    request(&replay, "/plan", Some(json!({"example":"ab"})), 409).await;
 }

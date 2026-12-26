@@ -22,6 +22,10 @@ Ollama HUD is a Rust dashboard for local [Ollama](https://ollama.com/) models. W
 
 [SHA-256 checksums for all packages](https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.5.0/SHA256SUMS.txt).
 
+## Is the next batch worth switching for?
+
+In a **local build**, open **Research Lab → Advisor → Batch planner**. Enter the number of consecutive requests and optional warm latency limits. The planner checks output validity, startup and warmups before recommending ON, OFF or a fresh A/B test. In the archived JSON editing study, 100 requests favor OFF and 250 favor ON when OFF is warm. [Method and offline CLI](docs/batch-planner.md).
+
 ## When does N-gram drafting help?
 
 **JSON editing reached a median 2.50× speedup** on one RTX 2080 with Qwen3 8B Q4_K_M. All twelve JSON outputs passed a field-by-field check. On the same machine the free-writing task proposed zero draft tokens in every trial. A five-percent edit test accepted every proposed token, yet all outputs hit the cap before passing the complete-task check. The Lab shows these outcomes separately.

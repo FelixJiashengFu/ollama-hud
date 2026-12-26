@@ -19,6 +19,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/experiments/{id}", get(detail).post(action))
         .route("/experiments/{id}/raw", get(raw))
         .route("/experiments/{id}/csv", get(csv))
+        .route("/plan", post(plan))
         .route("/compare", post(compare))
         .route("/combine", post(combine))
         .route(
@@ -94,6 +95,7 @@ async fn asset(Path(name): Path<String>) -> Response {
         "studio.mjs",
         "export.mjs",
         "analytics.mjs",
+        "planner.mjs",
         "inspect.mjs",
         "lab.css"
     );
@@ -286,6 +288,31 @@ async fn combine(State(st): State<Arc<AppState>>, Json(body): Json<Value>) -> Re
     blocking(st, move || {
         let ids: Vec<String> = serde_json::from_value(body["ids"].clone())?;
         Ok(Json(super::combine::combine(&db, &ids)?).into_response())
+    })
+    .await
+}
+
+/// Read-only planning shares the local origin guard, study size limits and
+/// blocking work budget with comparisons. No paths, data uploads or commands.
+async fn plan(State(st): State<Arc<AppState>>, Json(mut body): Json<Value>) -> Response {
+    let db = st.lab.store.clone();
+    blocking(st, move || {
+        let map = body.as_object_mut().context("Expected planning options")?;
+        let source = (map.remove("id"), map.remove("example"));
+        let options: analysis::planner::Options = serde_json::from_value(body)?;
+        options.validate()?;
+        let study = match source {
+            (Some(Value::String(id)), None) => db.load_raw(&id)?,
+            (None, Some(Value::String(key))) => {
+                let (_, bytes) = EXAMPLES
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .context("Unknown example")?;
+                serde_json::from_slice(bytes)?
+            }
+            _ => anyhow::bail!("Select one local study or built-in example"),
+        };
+        Ok(Json(analysis::planner::plan(&study, &options)?).into_response())
     })
     .await
 }

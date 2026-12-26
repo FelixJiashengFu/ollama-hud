@@ -2,6 +2,7 @@ import {NA,html,tr,local,num,fmt,integer,rate,ratio,time,signed,tps,bool,passed,
   label,flag,warnings,rawBlock,button,panel,empty,note,kv,stats,table,select,speedClass,signClass,listPages} from './ui.mjs';
 import {finite,list,unique,sum,median,overview,drafts,traces,savedRun,pairedLookup} from './data.mjs';
 import {palette,green,blue,coral,gold} from './charts.mjs';
+import {batchPlanner} from './planner.mjs';
 
 const modelTask = r => [r.model,label(r.workload),r.ctx+' ctx',r.max_tokens+' max',r.parallel+'×'].join(' · ');
 const counts = (n,total) => integer(n)+' / '+integer(total);
@@ -463,10 +464,11 @@ export function draftView({study:s,chart,paginate=listPages().paginate}) {
   `;
 }
 
-export function advisor({study:s,chart,caps,paginate=listPages().paginate}) {
-  if (!s.comparisons.length) return panel(tr('Speculation advisor','投机解码建议'),
+export function advisor({study:s,chart,caps,state,mutable,paginate=listPages().paginate}) {
+  const planner=batchPlanner({study:s,state,mutable,paginate});
+  if (!s.comparisons.length) return html`${planner}${panel(tr('Speculation advisor','投机解码建议'),
     empty(caps?.enabled && Array.isArray(caps.features) && !caps.features.includes('speculative') ? label('backend_unsupported') : label('insufficient_evidence'),
-      tr('Choose a saved A/B experiment with comparable pairs.','请选择含可比配对的已保存 A/B 实验。')));
+      tr('Choose a saved A/B experiment with comparable pairs.','请选择含可比配对的已保存 A/B 实验。')))}`;
   const p=s.summary.policies;
   const filtered=s.comparisons.filter(g=>list(g.break_even_pct).length===2);
   const evidence=g=>html`<article class="advice">
@@ -483,6 +485,7 @@ export function advisor({study:s,chart,caps,paginate=listPages().paginate}) {
       [tr('Excluded pairs','排除的配对'),integer(g.excluded_n)]])}
     ${list(g.warning_codes).length>0 && note(warnings(g.warning_codes),'warning')}</article>`;
   return html`
+    ${planner}
     ${panel(tr('Recommendations for this experiment','本实验的建议'),
       paginate(s.comparisons,rows=>html`<div class="advice-list">${rows.map(evidence)}</div>`,label('advisor'),12),
       tr('Applies to this hardware, task and configuration. No automatic switching.','仅适用于本次硬件、任务与配置。不会自动切换设置。'))}

@@ -25,7 +25,7 @@ try {
   page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(String(e.stack)));
   page.on('console',m=>{if(m.type()==='error'&&!m.text().includes('Failed to load resource')) errors.push(m.text());});
-  const writes=[],outsideProject=[];
+  const writes=[],outsideProject=[],plans=[];
   let local=false;
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
@@ -36,6 +36,22 @@ try {
     }
     const file=(staticSite?path.slice('/ollama-hud/'.length):path.slice(1))||'index.html';
     if (req.method()!=='GET') {
+      if (local && path==='/api/lab/plan') {
+        const options=req.postDataJSON();
+        plans.push(options);
+        if (options.requests===16) return route.fulfill({status:400,json:{error:'Unavailable <study>'}});
+        const {name:model,digest}=data.model_info[0];
+        const ctx=data.config.contexts[0];
+        const cold=options.start==='cold';
+        return route.fulfill({json:{options,groups:[{model,digest,ctx,workload:'json',n:6,decision:'retest',
+          reason:cold?{en:'Median savings disappear in the worst case.',zh:'按最差观测估算无法回本。'}:
+            {en:'Only ON meets both limits, but setup costs exceed savings.',zh:'仅开启时满足时限，但准备成本超过节省时间。'},
+          net_saved_ms:cold?52440:-6024,break_even_requests:cold?1:114,conservative_requests:cold?137:217,
+          extra_load_ms:cold?-7774:50690,saving_per_request_ms:446.66,
+          off:{passed:cold?6:0,unknown:0,total:6,load_ms:34045,ready_ms:58464},
+          on:{passed:6,unknown:0,total:6,load_ms:33479,ready_ms:50690},
+          retest_config:{...data.config,models:[model],contexts:[ctx],workloads:['json'],save_outputs:false}}]}});
+      }
       writes.push([path,req.postDataJSON()]);
       if (path==='/api/lab/combine') return route.fulfill({json:{...data,id:'comparison',mode:'compare',
         source_ids:req.postDataJSON().ids,source_names:['Study A','Study B']}});
@@ -179,6 +195,7 @@ try {
     for (const pageName of ['speculation','drafts','advisor','requests','quality','models','context','energy','stress','diagnostics','tune','regression','history','live']) {
       await go(pageName);
       assert.equal(await lab.locator('.rail [aria-current="page"]').getAttribute('data-id'),pageName);
+      assert.equal(await lab.locator('#batch-planner').count(),0);
       await noOverflow(pageName+' '+width);
       if (width===1440 && ['drafts','requests','models','energy'].includes(pageName)) await screenshot('lab-'+pageName);
       if (width===390 && pageName==='speculation') await screenshot('lab-mobile');
@@ -262,6 +279,51 @@ try {
   await expectSource(data.id);
   assert(!page.url().includes(data.id));
   assert.deepEqual(writes,[]);
+  if (data.mode==='ab' && data.status==='completed') {
+    await go('advisor');
+    assert.deepEqual(plans,[]);
+    const planner=lab.locator('#batch-planner');
+    const calculate=planner.locator('button');
+    await planner.locator('[name=ttft_ms]').fill('150');
+    await planner.locator('[name=wall_ms]').fill('600');
+    await planner.locator('[name=wall_ms]').press('Enter');
+    await act('plan-detail').waitFor();
+    assert.deepEqual(plans,[{id:data.id,requests:100,start:'off',ttft_ms:150,wall_ms:600}]);
+    assert.match(await lab.locator('.plan-table').textContent(),/0\/6 · 6\/6/);
+    assert.match(await lab.locator('.plan-table').textContent(),/114 \/ 217/);
+    assert.equal(JSON.parse(await text(await download('save-plan','-plan.json'))).groups[0].break_even_requests,114);
+    await screenshot('lab-batch');
+    await lab.locator('[data-key=lang]').selectOption('zh');
+    await page.setViewportSize({width:320,height:844});
+    await noOverflow('batch-mobile');
+    await screenshot('lab-batch-mobile');
+    await act('plan-detail').click();
+    await lab.locator('.detail[open]').waitFor();
+    assert.match(await lab.locator('.detail').textContent(),/保守估计条数/);
+    assert.match(await lab.locator('.detail').textContent(),/50,690 ms/);
+    assert.match(await lab.locator('.detail').textContent(),/预加载只计一次/);
+    assert.deepEqual(JSON.parse(await text(await download('save-retest','-retest.json'))).workloads,['json']);
+    await page.keyboard.press('Escape');
+    await planner.locator('[name=requests]').fill('16');
+    assert.equal(await act('save-plan').count(),0);
+    await calculate.click();
+    await lab.locator('.notice:visible').waitFor();
+    assert.match(await lab.locator('.notice').textContent(),/Unavailable <study>/);
+    assert(await calculate.isEnabled());
+    assert.equal(await act('save-plan').count(),0);
+    await page.setViewportSize({width:1440,height:920});
+    await fixture.selectOption('~published');
+    await expectSource('~published');
+    await go('advisor');
+    await planner.locator('[name=start]').selectOption('cold');
+    await calculate.click();
+    await act('plan-detail').click();
+    assert.deepEqual(plans.at(-1),{example:'ab',requests:100,start:'cold'});
+    await act('plan-retest').click();
+    await lab.locator('#launch').waitFor();
+    assert.equal(await lab.locator('#launch [name=workloads]:checked').inputValue(),'json');
+    assert.deepEqual(writes,[]);
+  }
   await page.goto(site);
   await page.click('#lab-ab');
   await lab.locator('#launch').waitFor();
@@ -332,6 +394,8 @@ try {
   assert(await inputs.first().isChecked());
   await act('combine').click();
   await lab.locator('.combined-sources').waitFor();
+  await go('advisor');
+  assert.equal(await lab.locator('#batch-planner').count(),0);
   assert.equal(writes.at(-1)[0],'/api/lab/combine');
   assert.equal(writes.at(-1)[1].ids.length,2);
   assert.equal(await lab.locator('[data-act="page"][data-id="new"]').count(),0);

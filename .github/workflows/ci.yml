@@ -74,6 +74,10 @@ jobs:
       - name: Release build
         run: cargo build --locked --release
 
+      - name: Recompute batch decisions from recorded A/B studies
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 tests/audit_planner.py ./target/release/ollama-hud
+
       - name: Smoke test replay-info (Unix)
         if: runner.os != 'Windows'
         run: |

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add a local Batch planner under Advisor, with an offline `lab --plan` command, latency and quality gates, measured setup costs and a focused A/B retest configuration. [Guide](docs/batch-planner.md)
+- Correct zero macOS headroom readings caused by compressed memory. Keep the existing admission reserves and emergency stop conditions.
+
 ## 0.5.0
 
 ### Inference evidence
