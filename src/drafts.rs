@@ -263,6 +263,7 @@ impl DraftStats {
         let Some(rejected) = generated.checked_sub(accepted) else {
             return Self::missing("invalid", "accepted_exceeds_generated");
         };
+        let proposals = std::num::NonZeroU64::new(generated);
         Self {
             status: "measured".into(),
             source: source.into(),
@@ -270,8 +271,8 @@ impl DraftStats {
             generated: Some(generated),
             accepted: Some(accepted),
             rejected: Some(rejected),
-            acceptance: (generated > 0).then(|| accepted as f64 / generated as f64),
-            rejection: (generated > 0).then(|| rejected as f64 / generated as f64),
+            acceptance: proposals.map(|n| accepted as f64 / n.get() as f64),
+            rejection: proposals.map(|n| rejected as f64 / n.get() as f64),
             ..Self::default()
         }
     }
