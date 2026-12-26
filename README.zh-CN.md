@@ -9,7 +9,9 @@
 
 **[在浏览器体验批次规划](https://felixjiashengfu.github.io/ollama-hud/#planner)** · [下载 v0.6.0](#下载-v060) · [桌面版设置](desktop/README.md#桌面版) · [快速开始](#安装与快速开始)
 
-![Ollama HUD 0.6.0 在 Apple M2 上的实机画面。每种任务连续运行 100 条时，文字纠错建议开启，另外三项建议复测。](docs/views/planner-zh.png)
+[![观看 Ollama HUD 英文配音实机演示，比较开启和关闭草稿的实测结果](docs/views/batch-planner-video.webp)](https://felixjiashengfu.github.io/ollama-hud/watch/?lang=zh)
+
+[观看 84 秒实机演示 · 英文旁白和中文字幕](https://felixjiashengfu.github.io/ollama-hud/watch/?lang=zh)
 
 ## 下一批任务值得切换吗？
 
@@ -20,6 +22,8 @@
 | 1 条 | −1.52 秒 | 保持关闭 | 启动和预热所需时间超过单条收益。 |
 | 20 条 | +1.16 秒 | 需要复测 | 中位估计能回本，按最保守情况估算仍会亏时间。 |
 | 100 条 | +12.44 秒 | 建议开启 | 即使按最小单条节省和最大准备耗时计算，整批仍可省时。 |
+
+![Ollama HUD 0.6.0 在 Apple M2 上的实机画面。每种任务连续运行 100 条时，文字纠错建议开启，另外三项建议复测。](docs/views/planner-zh.png)
 
 **这次提速最多的任务却没有通过校验。** Markdown 修改的配对加速比中位数达到 2.08×，但 12 份回答都未通过全文校验，因此规划器要求复测。
 

@@ -9,7 +9,9 @@
 
 **[Try Batch planner in your browser](https://felixjiashengfu.github.io/ollama-hud/#planner)** · [Download v0.6.0](#download-v060) · [Desktop setup](desktop/README.md) · [Quick start](#install-and-start)
 
-![Ollama HUD 0.6.0 in use on Apple M2. For 100 requests, the planner recommends drafting for text correction and retesting three other workloads.](docs/views/planner-en.png)
+[![Watch Ollama HUD compare the cost of drafting on a real Apple M2](docs/views/batch-planner-video.webp)](https://felixjiashengfu.github.io/ollama-hud/watch/?lang=en)
+
+[Watch the 84-second walkthrough · English narration and captions](https://felixjiashengfu.github.io/ollama-hud/watch/?lang=en)
 
 ## Should you switch for the next batch?
 
@@ -21,7 +23,9 @@ On an Apple M2, Qwen3 1.7B corrected two typos in all twelve attempts. Drafting 
 | 20 | +1.16 s | Retest | The median clears setup, but the most conservative estimate falls short. |
 | 100 | +12.44 s | Enable | Even the smallest saving covers the highest setup cost over this batch. |
 
-**The fastest edit failed its check.** Markdown editing ran 2.08× faster by the median paired wall-time ratio. None of the twelve answers passed the full-text validator. The planner withholds a setting recommendation for that task.
+![Ollama HUD 0.6.0 in use on Apple M2. For 100 requests, the planner recommends drafting for text correction and retesting three other workloads.](docs/views/planner-en.png)
+
+**The largest speedup came with a failed check.** Markdown editing reached a median 2.08× speedup across the six pairs. None of the twelve answers passed the full-text validator. The planner withholds a setting recommendation for that task.
 
 The table projects three batch sizes from **six measured OFF/ON pairs** for one fixed correction prompt. Each arm used two warmups, a 1,024-token context and a 128-token output cap. Estimates exclude shutdown, queueing and other overhead. The [M2 study](docs/benchmarks/m2-planner.json) uses the native llama-server bundled with Ollama 0.40.21. [Read the method](docs/batch-planner.md).
 

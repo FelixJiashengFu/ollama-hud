@@ -2,6 +2,8 @@
 
 ## 0.6.0 · Batch planner
 
+[Watch the 84-second walkthrough](https://felixjiashengfu.github.io/ollama-hud/watch/) with English narration, bilingual captions and chapter navigation.
+
 - [Replay three batch sizes](https://felixjiashengfu.github.io/ollama-hud/#planner) from a 24-pair Apple M2 study on the web or in Desktop. CLI archives now include the independent planner audit.
 - Add a local Batch planner under Advisor, with an offline `lab --plan` command, latency and quality gates, measured setup costs and a focused A/B retest configuration. [Guide](docs/batch-planner.md)
 - Correct zero macOS headroom readings caused by compressed memory. Keep the existing admission reserves and emergency stop conditions.

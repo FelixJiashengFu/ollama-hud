@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When does drafting pay off? · Ollama HUD</title>
+<meta name="description" content="An 84-second English walkthrough of measured A/B tests, output checks and the Ollama HUD batch planner on an Apple M2.">
+<meta property="og:title" content="When does drafting pay off? · Ollama HUD">
+<meta property="og:image" content="https://felixjiashengfu.github.io/ollama-hud/docs/views/batch-planner-video.webp">
+<meta property="og:type" content="video.other">
+<meta name="theme-color" content="#070f12">
+<style>
+:root{color-scheme:dark;--paper:#070f12;--ink:#e2eeef;--sub:#aec3c5;--line:#273e42;--mint:#73f5bc;font:16px/1.6 system-ui,-apple-system,sans-serif;background:var(--paper);color:var(--ink)}
+*{box-sizing:border-box}body{margin:0}main,header,footer{width:min(1250px,92%);margin:auto}
+header,footer,.actions,.headline,.brand,.controls{display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap}
+header,footer,.headline{justify-content:space-between}header{padding:1rem 0;border-bottom:1px solid var(--line)}
+a{color:var(--mint);text-decoration:none}a:hover{text-decoration:underline}button,select{font:inherit;background:transparent;color:var(--ink);border:1px solid var(--line);cursor:pointer;border-radius:.45rem;padding:.34rem .8rem}
+option{color:var(--ink);background:var(--paper)}
+:focus-visible{outline:3px solid var(--mint);outline-offset:4px}
+.brand{font-size:1.18rem;color:var(--ink);font-weight:680;gap:.7rem}.brand svg{color:var(--mint)}
+h1{font-size:clamp(1.8rem,3.4vw,3.1rem);letter-spacing:-.045em;line-height:1.15;margin:0 0 .52rem}.headline{margin:1.6rem 0}
+p{color:var(--sub);margin:0}video{display:block;background:#060e11;width:100%;aspect-ratio:16/9;border-radius:9px}video::cue{font-size:clamp(14px,1.65vw,26px);color:white;background:rgba(6,14,17,.87);font-family:system-ui,sans-serif}
+.actions a:first-child{background:var(--mint);padding:.57rem 1.02rem;border-radius:.45rem;color:#06251d;font-weight:650}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 247px;gap:1.8rem;align-items:start}
+h2{font-size:1rem;line-height:1.4;margin:0 0 1rem;letter-spacing:.01em}ol{padding:0;margin:0;list-style:none}li{border-top:1px solid var(--line)}
+li button{width:100%;display:grid;grid-template-columns:3.2rem 1fr;gap:.6rem;text-align:left;padding:.97rem 0;border:0;font-size:.96rem;border-radius:0;line-height:1.42}
+li time{font-size:.87rem;font-variant-numeric:tabular-nums;color:var(--sub);padding-top:.08rem}
+li button[aria-current=true],li button[aria-current=true] time,li button:hover{color:var(--mint)}
+.controls{margin-top:.9rem;font-size:.91rem;justify-content:space-between;gap:.7rem}.controls select{margin-left:.4rem}
+footer{padding:1.1rem 0 2rem;border-top:1px solid var(--line);margin-top:1.8rem;font-size:.87rem;color:var(--sub)}
+@media(max-width:960px){.grid{grid-template-columns:1fr}.grid ol{display:grid;grid-template-columns:repeat(2,1fr);column-gap:1.2rem}.headline{gap:.9rem}li button{padding:.75rem 0}}
+@media(max-width:570px){header{padding:.8rem 0}.headline{margin:1.25rem 0}.grid ol{grid-template-columns:1fr}.headline p,.actions{font-size:.92rem}.actions{gap:1rem}.controls{font-size:.85rem}.grid{gap:1.2rem}li button{padding:.72rem 0}footer{gap:.6rem}main,header,footer{width:92%}}
+</style>
+</head>
+<body>
+<header>
+<a class="brand" href="../"><svg aria-hidden="true" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6m-10-2v4m-2-2h4"/></svg>Ollama HUD</a>
+<button id="language" lang="zh-CN" type="button">简体中文</button>
+</header>
+<main>
+<div class="headline">
+<div><h1 data-zh="批次规划实机演示">Batch planner in action</h1>
+<p data-zh="84 秒英文实机讲解 · Apple M2 · Qwen3 1.7B">84-second walkthrough · Apple M2 · Qwen3 1.7B</p></div>
+<nav class="actions"><a href="../#planner" data-zh="体验批次规划 →">Try Batch planner →</a><a href="https://github.com/FelixJiashengFu/ollama-hud/releases/tag/v0.6.0" data-zh="下载 v0.6.0">Download v0.6.0</a></nav>
+</div>
+<div class="grid">
+<div>
+<video controls playsinline preload="metadata" poster="../docs/views/batch-planner-video.webp" id="film" aria-label="Ollama HUD demo">
+  <source src="demo.mp4" type="video/mp4">
+  <track kind="subtitles" label="English" srclang="en" src="en.vtt" default>
+  <track kind="subtitles" label="简体中文" srclang="zh-Hans" src="zh-Hans.vtt">
+  <a href="demo.mp4">MP4</a>
+</video>
+<div class="controls">
+<label><span data-zh="字幕">Captions</span> <select id="subtitles"><option value="0">English</option><option value="1">简体中文</option><option value="-1" data-zh="关闭">Off</option></select></label>
+<a href="https://github.com/FelixJiashengFu/ollama-hud/releases/download/v0.6.0/ollama-hud-0.6.0-demo-en.mp4" data-zh="下载 1080p 视频 ↓">Download 1080p video ↓</a>
+</div>
+</div>
+<div>
+<h2 data-zh="跳转到章节">Jump to a chapter</h2>
+<ol id="chapters">
+<li><button data-at="0"><time>00:00</time><span data-zh="提速为何仍需复测">A faster edit that fails</span></button></li>
+<li><button data-at="10.2"><time>00:10</time><span data-zh="实时查看本地推理">Live inference</span></button></li>
+<li><button data-at="18.2"><time>00:18</time><span data-zh="比较开关两组结果">Compare OFF and ON</span></button></li>
+<li><button data-at="27.9"><time>00:28</time><span data-zh="校验两处拼写修改">Verify the corrections</span></button></li>
+<li><button data-at="39.57"><time>00:40</time><span data-zh="切换 1、20、100 条">Plan 1, 20 or 100</span></button></li>
+<li><button data-at="59.9"><time>01:00</time><span data-zh="估算回本条数">Find the break-even point</span></button></li>
+<li><button data-at="72.77"><time>01:13</time><span data-zh="在本机独立复测">Run a fresh test</span></button></li>
+</ol>
+</div>
+</div>
+</main>
+<footer>
+<span data-zh="批量耗时由实测配对估算。画面来自本机操作录屏，旁白和配乐由 AI 生成。">Batch savings are estimates from measured pairs. Local screen recordings with AI-generated voice and music.</span>
+<a href="https://github.com/FelixJiashengFu/ollama-hud/blob/main/docs/batch-planner.md" data-zh="计算方法与来源 ↗">Methods and sources ↗</a>
+</footer>
+<script>
+const video=document.querySelector('video'),picker=document.querySelector('#subtitles'),toggle=document.querySelector('#language');
+const chapters=[...document.querySelectorAll('[data-at]')],labels=[...document.querySelectorAll('[data-zh]')];
+for(const el of labels)el.dataset.en=el.textContent;
+function captions(i){[...video.textTracks].forEach((track,n)=>track.mode=n===i?'showing':'disabled');picker.value=String(i)}
+function language(zh){
+  document.documentElement.lang=zh?'zh-CN':'en';
+  for(const el of labels)el.textContent=zh?el.dataset.zh:el.dataset.en;
+  toggle.lang=zh?'en':'zh-CN';toggle.textContent=zh?'English':'简体中文';
+  document.title=document.querySelector('h1').textContent+' · Ollama HUD';
+  captions(zh?1:0);
+}
+function current(){
+  const chosen=chapters.filter(b=>+b.dataset.at<=video.currentTime).pop();
+  for(const button of chapters) button.setAttribute('aria-current',String(button===chosen));
+}
+language(location.search==='?lang=zh'||(!location.search&&navigator.language.startsWith('zh')));
+toggle.onclick=()=>language(document.documentElement.lang==='en');
+picker.onchange=()=>captions(Number(picker.value));
+video.textTracks.onchange=()=>{picker.value=String([...video.textTracks].findIndex(track=>track.mode==='showing'))};
+for(const button of chapters)button.onclick=()=>{video.currentTime=Number(button.dataset.at);video.play().catch(()=>{})};
+video.ontimeupdate=current;current();
+</script>
+</body>
+</html>

@@ -18,3 +18,6 @@ demo/draft-flights.json -text
 docs/benchmarks/windows-lab-v1.zip binary
 # RFC 4180 CSV records carry CRLF, including in the checked-in byte streams.
 docs/benchmarks/rtx2080-*.csv whitespace=trailing-space,space-before-tab,cr-at-eol
+watch/*.mp4 binary
+watch/*.vtt text eol=lf
+*.webp binary

@@ -1,0 +1,88 @@
+WEBVTT
+
+00:00:00.410 --> 00:00:03.520
+This Markdown edit ran twice as fast.
+
+00:00:04.000 --> 00:00:06.980
+But all twelve answers failed the check.
+
+00:00:07.960 --> 00:00:09.940
+Would you turn that setting on?
+
+00:00:10.990 --> 00:00:15.010
+Ollama HUD shows you how your local model spends its time,
+
+00:00:15.100 --> 00:00:17.630
+from your first token to the last.
+
+00:00:18.300 --> 00:00:20.100
+In Research Lab,
+
+00:00:20.100 --> 00:00:23.330
+compare the same prompt with drafting off and on.
+
+00:00:23.790 --> 00:00:27.030
+It drafts tokens for the model to verify.
+
+00:00:28.180 --> 00:00:30.490
+Here, on an Apple M2,
+
+00:00:30.490 --> 00:00:32.980
+we asked it to fix two typos.
+
+00:00:33.100 --> 00:00:35.440
+Both settings passed all six rounds.
+
+00:00:35.690 --> 00:00:39.160
+The median saving? About 140 milliseconds.
+
+00:00:40.160 --> 00:00:41.740
+Now open Advisor.
+
+00:00:42.030 --> 00:00:44.410
+If the model’s already warm with drafting off,
+
+00:00:44.410 --> 00:00:46.030
+is it worth switching?
+
+00:00:46.700 --> 00:00:48.210
+Enter one request.
+
+00:00:48.460 --> 00:00:50.060
+Keep it off.
+
+00:00:50.780 --> 00:00:52.010
+Try twenty.
+
+00:00:52.010 --> 00:00:54.160
+The planner suggests a retest.
+
+00:00:55.110 --> 00:00:56.680
+At a hundred,
+
+00:00:56.680 --> 00:00:59.550
+switching could save just over twelve seconds.
+
+00:01:00.650 --> 00:01:01.990
+Open the details.
+
+00:01:01.990 --> 00:01:04.710
+Startup and warmup cost about 1.7 seconds.
+
+00:01:05.240 --> 00:01:08.470
+At the median, we break even at twelve requests.
+
+00:01:09.000 --> 00:01:12.090
+With the most conservative timings, it’s thirty-five.
+
+00:01:13.150 --> 00:01:15.030
+Send the test back to the editor,
+
+00:01:15.080 --> 00:01:16.840
+and run it on your own machine.
+
+00:01:17.790 --> 00:01:19.120
+Try Ollama HUD.
+
+00:01:19.340 --> 00:01:22.830
+It’s free and open source on GitHub.
