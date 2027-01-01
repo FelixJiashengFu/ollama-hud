@@ -199,6 +199,9 @@ a { color: var(--hud); }
 .control:hover { border-color: var(--hud-dim); color: var(--hud); }
 .control:disabled { opacity: .55; cursor: wait; }
 .control-icon { min-width: 36px; padding: 4px; }
+.star-link svg { color: var(--amber); }
+.star-link:hover svg, .star-link:focus-visible svg { fill: currentColor; }
+@media (max-width: 1000px) { .star-link span { display: none; } .star-link { min-width: 36px; padding: 4px; } }
 .control select, select.control { text-align: start; }
 .workspace { padding-block: 22px 40px; }
 .workspace-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px 22px; margin-bottom: 16px; }
@@ -581,8 +584,9 @@ html:has(#lab-dialog[open]) { overflow: hidden; }
       </label>
       <button class="control" hidden id="lab-btn" aria-haspopup="dialog" aria-controls="lab-dialog" aria-keyshortcuts="Alt+L"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M8 14l4-5 4 3 5-7"/><circle cx="12" cy="9" r="1.3"/><circle cx="16" cy="12" r="1.3"/></svg><span data-text="researchLab">Research Lab</span></button>
       <button class="control" id="guide-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h13v16H7a2 2 0 0 1-2-2zm0 14a2 2 0 0 1 2-2h11M9 8h5m-5 4h5"/></svg><span data-text="guide">Guides</span></button>
-      <a class="control control-icon" href="https://github.com/FelixJiashengFu/ollama-hud" target="_blank" rel="noopener" data-title="source" data-label="source">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6m0-6-8 8m8 1v5H5V5h5"/></svg>
+      <a class="control star-link" href="https://github.com/FelixJiashengFu/ollama-hud" target="_blank" rel="noopener" data-title="source" data-label="source">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3 6.3 7 .95-5 4.9 1.2 6.85L12 17.7 5.8 21 7 14.15l-5-4.9 7-.95z"/></svg>
+        <span>GitHub Star</span>
       </a>
     </nav>
   </div>
@@ -822,7 +826,7 @@ const STRINGS = {
   draftColumn: ["Drafts", "草稿采纳"],
   jsonTip: ["Export the current selection as JSON.", "将当前筛选结果导出为 JSON。"],
   guideTopics: ["Guide topics", "指南主题"],
-  source: ["Ollama HUD on GitHub", "在 GitHub 查看 Ollama HUD"],
+  source: ["Star Ollama HUD on GitHub", "在 GitHub 上给 Ollama HUD 点星"],
   record: ["Record", "录制"],
   recordTip: ["Record live telemetry; stop to download the replay JSON.", "录制实时遥测；停止后下载回放 JSON。"],
   phone: ["Phone access", "手机访问"],

@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Web replay demo](https://felixjiashengfu.github.io/ollama-hud/) · [Hugging Face mirror](https://huggingface.co/spaces/felixfufu723/ollama-hud) · [GitHub Releases](https://github.com/FelixJiashengFu/ollama-hud/releases)
 
+<a href="https://github.com/FelixJiashengFu/ollama-hud#start-of-content" title="Open the repository and select Star at the top right"><img src=".github/star.svg" width="192" height="36" alt="Star on GitHub · ollama-hud"></a>
+
 [![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
 [![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 

@@ -2,6 +2,8 @@
 
 [English](README.md) · **简体中文** · [网页回放演示](https://felixjiashengfu.github.io/ollama-hud/) · [Hugging Face 镜像](https://huggingface.co/spaces/felixfufu723/ollama-hud) · [GitHub 发布页](https://github.com/FelixJiashengFu/ollama-hud/releases)
 
+<a href="https://github.com/FelixJiashengFu/ollama-hud#start-of-content" title="打开仓库后，点击右上角的 Star"><img src=".github/star-zh.svg" width="182" height="36" alt="在 GitHub 点星 · ollama-hud"></a>
+
 [![CI](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/FelixJiashengFu/ollama-hud/actions/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
